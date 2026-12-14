@@ -6,6 +6,9 @@ under **Unreleased** until it ships. Plain words, for the people who use the app
 
 ## Unreleased
 
+- Board: drag the header edges to resize the Time, Heard, Took and State columns (within limits);
+  the widths are remembered on this machine.
+
 - About opens in its own small window (no title bar, a big X to close, scrollable), from the tray
   and from the "?" in the app's header.
 - Board: times show AM and PM; Select… lets you delete chosen dictations, Clear all… empties the

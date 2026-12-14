@@ -79,9 +79,10 @@ pub fn show_about(app: &AppHandle) {
     }
     let built = tauri::WebviewWindowBuilder::new(app, "about", tauri::WebviewUrl::App("/about".into()))
         .title("About Dixi")
-        .inner_size(640.0, 720.0)
+        .inner_size(680.0, 760.0)
         .resizable(false)
         .decorations(false)
+        .transparent(true)
         .center()
         .build();
     match built {

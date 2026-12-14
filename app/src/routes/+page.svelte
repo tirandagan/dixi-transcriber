@@ -14,6 +14,43 @@
   let selectedId = $state<string | null>(null);
   // Picking rows to delete: a mode of its own, so an ordinary click still opens a dictation.
   let selecting = $state(false);
+  // Column widths (px) for Time, Heard, Took and State; Pasted takes what is left. Dragged on the
+  // header grips, kept per machine, clamped so a column can never collapse.
+  const COL_LIMITS = { t: [60, 180], h: [160, 900], k: [64, 160], s: [96, 220] } as const;
+  const COL_DEFAULT = { t: 76, h: 420, k: 84, s: 124 };
+  let cols = $state({ ...COL_DEFAULT });
+  const colsCss = $derived(`${cols.t}px ${cols.h}px minmax(0, 1fr) ${cols.k}px ${cols.s}px`);
+  function clampCol(key: keyof typeof COL_DEFAULT, px: number): number {
+    const [lo, hi] = COL_LIMITS[key];
+    return Math.round(Math.min(hi, Math.max(lo, px)));
+  }
+  function loadCols(): void {
+    try {
+      const saved = JSON.parse(localStorage.getItem("dixi.board.cols") ?? "null");
+      if (saved && typeof saved === "object") {
+        for (const k of Object.keys(COL_DEFAULT) as (keyof typeof COL_DEFAULT)[]) {
+          if (typeof saved[k] === "number") cols[k] = clampCol(k, saved[k]);
+        }
+      }
+    } catch {}
+  }
+  function startResize(key: keyof typeof COL_DEFAULT, ev: PointerEvent): void {
+    ev.preventDefault();
+    const startX = ev.clientX;
+    const startW = cols[key];
+    const move = (e: PointerEvent) => {
+      cols[key] = clampCol(key, startW + (e.clientX - startX));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      try {
+        localStorage.setItem("dixi.board.cols", JSON.stringify(cols));
+      } catch {}
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
   let picked = $state(new Set<string>());
   let confirm = $state<"none" | "delete" | "clear">("none");
   let pickedCount = $derived(picked.size);
@@ -101,6 +138,7 @@
   }
 
   onMount(() => {
+    loadCols();
     const mq = matchMedia("(prefers-reduced-motion: reduce)");
     reduced = mq.matches;
     mq.onchange = () => (reduced = mq.matches);
@@ -215,9 +253,9 @@
       {/if}
     </div>
 
-    <div class="board">
+    <div class="board" style:--cols={colsCss}>
       <div class="hd label" aria-hidden="true">
-        <span>Time</span><span>Heard</span><span>Pasted</span><span class="r">Took</span><span>State</span>
+        <span>Time<i class="rz" onpointerdown={(e) => startResize("t", e)}></i></span><span>Heard<i class="rz" onpointerdown={(e) => startResize("h", e)}></i></span><span>Pasted</span><span class="r">Took<i class="rz" onpointerdown={(e) => startResize("k", e)}></i></span><span>State<i class="rz" onpointerdown={(e) => startResize("s", e)}></i></span>
       </div>
 
       {#if loaded && entries.length === 0}
@@ -243,6 +281,7 @@
                 class:lit={!e.acknowledged}
                 class:sel={e.id === selectedId}
                 class:learn={e.mode === "learn"}
+                class:selecting
                 data-id={e.id}
                 aria-current={e.id === selectedId ? "true" : undefined}
                 onclick={() => (selecting ? togglePick(e.id) : select(e))}
@@ -391,13 +430,29 @@
   .hd,
   .row {
     display: grid;
-    grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1fr) 84px 124px;
+    grid-template-columns: var(--cols, 76px 420px minmax(0, 1fr) 84px 124px);
     align-items: center;
   }
   .hd {
+    position: relative;
     height: 40px;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
+  }
+  .hd span {
+    position: relative;
+  }
+  .rz {
+    position: absolute;
+    top: 0;
+    right: -4px;
+    width: 9px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 1;
+  }
+  .rz:hover {
+    background: var(--hot-wash);
   }
   .hd span,
   .row > span {
@@ -563,12 +618,21 @@
     opacity: 0.45;
     cursor: default;
   }
+  .row {
+    position: relative;
+  }
+  .row.selecting > .t {
+    padding-left: 40px;
+  }
   .box {
+    position: absolute;
+    left: 14px;
+    top: 50%;
+    transform: translateY(-50%);
     display: inline-grid;
     place-items: center;
     width: 16px;
     height: 16px;
-    margin-right: 10px;
     border: 1px solid var(--line-strong);
     border-radius: 4px;
     font: 600 11px/1 var(--mono);

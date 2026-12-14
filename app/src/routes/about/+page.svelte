@@ -114,9 +114,10 @@
 <svelte:head><title>About · Dixi</title></svelte:head>
 <svelte:window onkeydown={onKey} />
 
-<div class="page">
+<div class="frame">
 <div class="grip" data-tauri-drag-region aria-hidden="true"></div>
 <button class="close" type="button" aria-label="Close" onclick={close}>×</button>
+<div class="page">
 <div class="inner">
   <section class="hero">
     <p class="kicker">Push-to-talk dictation, all on this machine</p>
@@ -161,26 +162,47 @@
   <p class="foot">Thank you to everyone who maintains these projects. If Dixi helps you, a star on GitHub helps others find it.</p>
 </div>
 </div>
+<div class="bar" data-tauri-drag-region>
+  <button class="btn btn-primary" type="button" onclick={close}>Close</button>
+</div>
+</div>
 
 <style>
-  .page {
-    position: relative;
-    height: 100vh;
-    overflow-y: auto;
-    padding: 56px var(--gutter) 40px;
-    background: var(--board);
+  :global(html), :global(body) {
+    background: transparent;
   }
-  /* Borderless window: a strip at the top moves it, the X closes it. */
-  .grip {
+  /* The window is transparent and borderless: this frame is the dialog, with its own corners
+     and a two-layer shadow (a soft drop below, a hairline highlight on the edge). */
+  .frame {
     position: fixed;
+    inset: 16px;
+    display: grid;
+    grid-template-rows: 1fr auto;
+    background: var(--board);
+    border-radius: 18px;
+    box-shadow:
+      0 30px 70px -20px rgba(0, 0, 0, 0.75),
+      0 10px 24px -10px rgba(0, 0, 0, 0.6),
+      inset 0 0 0 1px rgba(226, 232, 240, 0.12),
+      inset 0 1px 0 rgba(226, 232, 240, 0.08);
+    overflow: hidden;
+  }
+  .page {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 56px var(--gutter) 24px;
+  }
+  /* The top strip moves the window; the X and the bottom bar close it. */
+  .grip {
+    position: absolute;
     inset: 0 0 auto 0;
-    height: 40px;
+    height: 48px;
     z-index: 2;
   }
   .close {
-    position: fixed;
+    position: absolute;
     top: 14px;
-    right: 18px;
+    right: 16px;
     z-index: 3;
     width: 44px;
     height: 44px;
@@ -199,10 +221,12 @@
     outline: 2px solid var(--ok);
     outline-offset: 2px;
   }
-  .inner {
-    display: grid;
-    gap: 20px;
-    max-width: 820px;
+  .bar {
+    display: flex;
+    justify-content: flex-end;
+    padding: 12px var(--gutter);
+    border-top: 1px solid var(--line);
+    background: var(--panel);
   }
   .hero {
     padding: 8px 0 4px;
