@@ -55,7 +55,7 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 asset_name() {  # version
   case "$OS" in
     mac) echo "Dixi_${1}_aarch64.dmg" ;;
-    linux) echo "dixi_${1}_amd64.AppImage" ;;
+    linux) echo "Dixi_${1}_amd64.AppImage" ;;
   esac
 }
 resolve_release() {
