@@ -22,6 +22,7 @@ export function chip(s: Status | null): { text: string; tone: "ok" | "hot" | "of
     const d = typeof s.llm === "object" && "Downloading" in s.llm ? s.llm.Downloading : null;
     return { text: d ? `LOCAL · MODELS ${Math.floor((d.bytes / d.total) * 100)}%` : "LOCAL · MODELS MISSING", tone: "hot" };
   }
+  if (s.asr === "Loading" || s.llm === "Loading") return { text: "LOCAL · LOADING MODELS", tone: "hot" };
   switch (s.state) {
     case "Recording": return { text: "LOCAL · LISTENING", tone: "rec" };
     case "Transcribing": return { text: "LOCAL · TRANSCRIBING", tone: "hot" };

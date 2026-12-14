@@ -272,6 +272,19 @@ where
     _listen(callback)
 }
 
+/// Patched for Dixi: how many times the system disabled the listen tap and it was re-enabled
+/// (macOS; always 0 elsewhere).
+pub fn tap_reenabled_count() -> usize {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::TAP_REENABLED.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        0
+    }
+}
+
 /// Sending some events
 ///
 /// ```no_run
