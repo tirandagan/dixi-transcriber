@@ -148,6 +148,6 @@ end
 buildMenu()
 
 -- Global handle so the skill's doctor script can inspect state through `hs -c`.
-VoiceDictate = { version = 1, rec = REC, tap = tap }
+VoiceDictate = { version = 1, rec = REC, tap = tap, menu = menu }
 
 hs.alert.show("Dictation ready: hold fn")
