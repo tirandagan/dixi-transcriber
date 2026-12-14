@@ -83,7 +83,8 @@ legacy_agent_file() { [ -f "$LEGACY_PLIST" ]; }
 legacy_agent_loaded() { [ "$OS" = mac ] && launchctl print "gui/$UID_NUM/$LEGACY_LABEL" >/dev/null 2>&1; }
 legacy_installed() { legacy_hs_module || legacy_hs_required || legacy_agent_file || legacy_agent_loaded; }
 
-file_bytes() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1" 2>/dev/null || echo 0; }
+# Follows symlinks: the models may be links into a Hugging Face cache.
+file_bytes() { stat -Lf %z "$1" 2>/dev/null || stat -Lc %s "$1" 2>/dev/null || echo 0; }
 human_bytes() { awk -v b="$1" 'BEGIN { if (b >= 1e9) printf "%.2f GB", b/1e9; else printf "%d MB", b/1e6 }'; }
 
 # Count real dictations in history.jsonl (not learn lines). Matches both spaced ("mode": "clean")

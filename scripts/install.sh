@@ -188,7 +188,8 @@ purge_paths() {  # what --purge-legacy deletes, one path per line, only those th
 if [ "$OS" != mac ] || { ! legacy_installed && [ -z "$(purge_paths)" ]; }; then
   skip "no old version found"
 elif [ "$MIGRATE" = 0 ]; then
-  left "old Hammerspoon version found and left alone. install.sh --migrate removes it (dictionary, corrections and history stay)."
+  if legacy_installed; then left "old Hammerspoon version found and left alone. install.sh --migrate removes it (dictionary, corrections and history stay)."
+  else left "only the old Python environment is left ($DATA/.venv, ~2 GB); install.sh --purge-legacy deletes it"; fi
 else
   if legacy_agent_loaded; then
     launchctl bootout "gui/$UID_NUM/$LEGACY_LABEL" 2>/dev/null
