@@ -34,6 +34,9 @@ pub struct Job {
     pub pcm16k: Vec<f32>,
     pub raw_only: bool,
     pub seconds: f32,
+    /// A microphone test (Settings, onboarding): never pasted, so it neither continues the last
+    /// dictation nor is continued by the next one.
+    pub test: bool,
 }
 
 enum Cmd {
@@ -183,6 +186,9 @@ fn audio_thread(rx: Receiver<Cmd>, level: Arc<AtomicU32>) {
     let mut live: Option<Live> = None;
     let mut allowed = true;
     let mut capturing = false;
+    // Audio of the recording in progress, moved out of the stream's bounded channel on every wake
+    // so a long dictation never fills it (the callback drops what does not fit).
+    let mut taken: Vec<f32> = Vec::new();
     loop {
         let cmd = match rx.recv_timeout(CHECK_EVERY) {
             Ok(c) => Some(c),
@@ -209,6 +215,7 @@ fn audio_thread(rx: Receiver<Cmd>, level: Arc<AtomicU32>) {
                 if let Some(l) = live.as_ref() {
                     // Leftovers from the end of the previous recording are not this one's.
                     let _ = l.rx.try_iter().count();
+                    taken.clear();
                     l.capturing.store(true, Ordering::Relaxed);
                     capturing = true;
                 }
@@ -218,9 +225,10 @@ fn audio_thread(rx: Receiver<Cmd>, level: Arc<AtomicU32>) {
                 let job = match live.as_ref().filter(|_| capturing) {
                     Some(l) => {
                         l.capturing.store(false, Ordering::Relaxed);
-                        let mono: Vec<f32> = l.rx.try_iter().flatten().collect();
+                        let mut mono = std::mem::take(&mut taken);
+                        mono.extend(l.rx.try_iter().flatten());
                         let pcm16k = resample(mono, l.rate);
-                        Job { seconds: pcm16k.len() as f32 / TARGET_RATE as f32, pcm16k, raw_only: false }
+                        Job { seconds: pcm16k.len() as f32 / TARGET_RATE as f32, pcm16k, raw_only: false, test: false }
                     }
                     None => Job::default(),
                 };
@@ -240,6 +248,9 @@ fn audio_thread(rx: Receiver<Cmd>, level: Arc<AtomicU32>) {
             None => {}
         }
         if capturing {
+            if let Some(l) = live.as_ref() {
+                taken.extend(l.rx.try_iter().flatten());
+            }
             continue;
         }
         let warm = keep_warm(allowed, permission_granted(), default_input_is_bluetooth());
@@ -294,7 +305,8 @@ fn open(host: &cpal::Host, level: Arc<AtomicU32>) -> Result<Live, String> {
     let config: StreamConfig = supported.config();
     let rate = config.sample_rate;
 
-    // ~60 s of 10 ms chunks headroom; the callback drops rather than blocks when full.
+    // Headroom between the audio thread's drains (every `CHECK_EVERY`); the callback drops rather
+    // than blocks when full.
     let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(8192);
     let flags = Flags { capturing: Arc::new(AtomicBool::new(false)), broken: Arc::new(AtomicBool::new(false)), level };
     let stream = match format {

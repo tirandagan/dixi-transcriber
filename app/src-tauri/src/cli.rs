@@ -54,7 +54,7 @@ fn read_wav(path: &str) -> Result<Job, String> {
     }
     .map_err(|e| format!("{path}: {e}"))?;
     let seconds = pcm16k.len() as f32 / 16_000.0;
-    Ok(Job { pcm16k, raw_only: false, seconds })
+    Ok(Job { pcm16k, raw_only: false, seconds, test: false })
 }
 
 /// `"backend"` ("Metal", "Cuda", "Vulkan", "Cpu"), `"device"` and `"backend_detail"` (why a GPU

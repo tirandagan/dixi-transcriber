@@ -13,7 +13,7 @@ use similar::{capture_diff_slices, Algorithm, DiffOp};
 use crate::asr::Asr;
 pub use crate::audio::Job;
 use std::collections::HashSet;
-use crate::cleanup::{apply_corrections, apply_soundalikes, build_system_prompt, dictionary_names, learn_pairs, learn_terms, soundex, undo_overreach, EvalCase, CONTINUATION_CASES, EVAL_CASES};
+use crate::cleanup::{apply_corrections, apply_soundalikes, build_system_prompt, dictionary_names, learn_pairs, learn_terms, soundalike_of, soundex, undo_overreach, EvalCase, CONTINUATION_CASES, EVAL_CASES};
 use crate::llm::{CtxPolicy, Llm};
 use crate::models::{model_path, model_status, ModelKind, ModelStatus};
 use crate::settings::{Gpu, Memory, Settings, Style, LIGHT_IDLE};
@@ -881,7 +881,9 @@ impl Engine {
     fn dictate(&mut self, job: &Job, mut reply: Replier) {
         // when the recording began (no earlier: a queued job waited after it ended)
         let started = Instant::now().checked_sub(Duration::from_secs_f32(job.seconds.max(0.0))).unwrap_or_else(Instant::now);
-        let previous = continues_from(self.said.as_ref(), started, self.settings.join_seconds, self.settings.paste).map(str::to_string);
+        // a microphone test is never pasted: nothing to join it to, nor to join to it
+        let said = self.said.as_ref().filter(|_| !job.test);
+        let previous = continues_from(said, started, self.settings.join_seconds, self.settings.paste).map(str::to_string);
         let (raw, asr_ms) = match self.hear(job) {
             Ok(h) => h,
             Err(e) => return reply.done(Err(e)),
@@ -897,7 +899,7 @@ impl Engine {
         reply.heard(Heard { raw: raw.clone(), text: fixed, asr_ms, budget_ms: budget.as_millis() as u32, changes, continues });
         let result = self.finish_text(&raw, job.raw_only, previous.as_deref(), Some(Instant::now() + budget), &mut out).map(|()| out);
         if let Ok(o) = &result {
-            if !o.text.trim().is_empty() {
+            if !o.text.trim().is_empty() && !job.test {
                 self.said = Some((Instant::now(), o.text.clone()));
             }
         }
@@ -1153,17 +1155,8 @@ fn attribute(from: &str, to: &str, raw: &str, corrections: &[(String, String)], 
     }
     let (f, t) = (bare(from), bare(to));
     let single = !f.is_empty() && !t.is_empty() && !f.contains(char::is_whitespace) && !t.contains(char::is_whitespace);
-    if single {
-        let mut cs = f.chars();
-        let proper = cs.next().is_some_and(char::is_uppercase) && cs.all(char::is_lowercase) && f.chars().count() >= 3;
-        let names = dictionary_names(dictionary);
-        if proper && !is_common(&f.to_lowercase()) && !names.iter().any(|n| n.eq_ignore_ascii_case(f)) {
-            let code = soundex(f);
-            let alike: Vec<&String> = names.iter().filter(|n| soundex(n) == code).collect();
-            if alike.len() == 1 && alike[0].as_str() == t {
-                return (ChangeSource::SoundAlike, Some(t.to_string()));
-            }
-        }
+    if single && soundalike_of(f, &dictionary_names(dictionary), is_common).is_some_and(|n| n == t) {
+        return (ChangeSource::SoundAlike, Some(t.to_string()));
     }
     let codes = |s: &str| -> Vec<String> { s.split_whitespace().map(soundex).filter(|c| !c.is_empty()).collect() };
     let heard_codes = codes(from);

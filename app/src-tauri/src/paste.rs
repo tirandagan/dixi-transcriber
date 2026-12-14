@@ -81,18 +81,23 @@ pub fn paste_text(text: &str, paste: bool) -> Result<(), String> {
         return send_paste_chord().inspect(|()| remember(text));
     }
     // Paragraph by paragraph: paste one, send the break chord, paste the next. The whole text
-    // goes back on the clipboard at the end so "paste again" by hand gives all of it.
-    for (i, part) in parts.iter().enumerate() {
-        if i > 0 {
-            send_break(key)?;
+    // goes back on the clipboard at the end, also when a key could not be sent, so "paste again"
+    // by hand (and the "it's on the clipboard" the pill then says) gives all of it.
+    let sent = (|| {
+        for (i, part) in parts.iter().enumerate() {
+            if i > 0 {
+                send_break(key)?;
+                std::thread::sleep(BETWEEN);
+            }
+            set_clipboard(part)?;
+            std::thread::sleep(SETTLE);
+            send_paste_chord()?;
             std::thread::sleep(BETWEEN);
         }
-        set_clipboard(part)?;
-        std::thread::sleep(SETTLE);
-        send_paste_chord()?;
-        std::thread::sleep(BETWEEN);
-    }
+        Ok::<(), String>(())
+    })();
     set_clipboard(text)?;
+    sent?;
     remember(text);
     Ok(())
 }
