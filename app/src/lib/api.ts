@@ -14,8 +14,12 @@ function on<T, P = T>(event: string, pick: (payload: P) => T) {
   return (cb: (v: T) => void) => listen<P>(event, (e) => cb(pick(e.payload)));
 }
 
+/** "recording" -> "Recording": Rust's state names as the screens compare them. */
+const cap = (state: string) => state.charAt(0).toUpperCase() + state.slice(1);
+const capStatus = (s: import("./types").Status) => ({ ...s, state: cap(s.state) });
+
 const tauriApi: Api = {
-  get_status: () => invoke("get_status"),
+  get_status: () => invoke<import("./types").Status>("get_status").then(capStatus),
   get_footprint: () => invoke("get_footprint"),
   get_settings: () => invoke("get_settings"),
   set_settings: (settings) => invoke("set_settings", { settings }),
@@ -48,14 +52,14 @@ const tauriApi: Api = {
   quit: () => invoke("quit"),
 
   // Rust names states in lower case ("recording"); the screens compare against "Recording".
-  onDictationState: on("dictation-state", (p: DictationStateEvent) => ({ ...p, state: p.state.charAt(0).toUpperCase() + p.state.slice(1) })),
+  onDictationState: on("dictation-state", (p: DictationStateEvent) => ({ ...p, state: cap(p.state) })),
   onAudioLevel: on("audio-level", (p: { rms: number }) => p.rms),
   onHistoryAdded: on("history-added", (p: { entry: import("./types").HistoryEntry }) => p.entry),
   onHistoryUpdated: on("history-updated", (p: { entry: import("./types").HistoryEntry }) => p.entry),
   onPillNote: on("pill-note", (p: import("./types").PillNote) => p),
   onLearned: on("learned", (p: { result: import("./types").LearnResult }) => p.result),
   onModelProgress: on("model-progress", (p) => p),
-  onStatusChanged: on("status-changed", (p: { status: import("./types").Status }) => p.status),
+  onStatusChanged: on("status-changed", (p: { status: import("./types").Status }) => capStatus(p.status)),
   onEvalProgress: on("eval-progress", (p: { case: import("./types").EvalCase }) => p.case),
 };
 

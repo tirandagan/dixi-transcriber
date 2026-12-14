@@ -2,7 +2,7 @@
 // In-memory only; reload the page to reset. `window.__mock` exposes a few triggers for review.
 import type {
   Api, Change, DictationStateEvent, EvalCase, HistoryEntry, Hotkey, LearnResult, ModelProgress,
-  ModelStatus, Outcome, Permissions, PillNote, Settings, Status,
+  ModelStatus, Outcome, Permissions, PillNote, Reason, ReasonKind, Settings, Status,
 } from "./types";
 import { hotkeyLabel } from "./hotkey";
 import seed from "./mock-history.json";
@@ -157,6 +157,41 @@ function removePair(wrong: string, right: string): HistoryEntry {
   return learnLine({ removed: [`${wrong} -> ${right}`] });
 }
 
+/** The core's words for each reason (`state::Reason::view` in Rust, with the fn key on macOS). */
+const REASONS: Record<ReasonKind, Omit<Reason, "kind">> = {
+  too_short: { text: "Too quick to catch", hint: "hold fn a little longer", tag: "TOO SHORT", tone: "off" },
+  silence: { text: "Didn't hear any words", hint: "try again a little closer to the mic", tag: "NOTHING HEARD", tone: "off" },
+  muted: { text: "The microphone sent only silence", hint: "check it isn't muted", tag: "MIC SILENT", tone: "hot" },
+  filler_only: { text: "Nothing to paste", hint: "only filler words were heard", tag: "NOTHING HEARD", tone: "off" },
+  cancelled: { text: "Cancelled", hint: "another key was pressed while holding fn", tag: "CANCELLED", tone: "off" },
+  escaped: { text: "Cancelled", hint: "Escape stops without pasting", tag: "CANCELLED", tone: "off" },
+  busy: { text: "Testing the microphone", hint: "use fn again when the test ends", tag: "BUSY", tone: "off" },
+  paused: { text: "Dictation is paused", hint: "resume it from the menu bar", tag: "PAUSED", tone: "off" },
+  paste_blocked: { text: "Couldn't paste here", hint: "it's on the clipboard, press ⌘V", tag: "COPIED", tone: "hot" },
+  clipboard_only: { text: "Copied", hint: "press ⌘V to paste", tag: "COPIED", tone: "ok" },
+  fallback: { text: "Pasted as heard", hint: "the tidied version didn't match what you said", tag: "AS HEARD", tone: "ok" },
+  mic: { text: "Microphone unavailable", hint: "check it's connected and Dixi may use it", tag: "NO MIC", tone: "hot" },
+};
+const reasonOf = (kind: ReasonKind): Reason => ({ kind, ...REASONS[kind] });
+/** The state a reason arrives with, as the core sends it. */
+const reasonState = (kind: ReasonKind) =>
+  kind === "paste_blocked" || kind === "mic" ? "Error" : kind === "fallback" || kind === "clipboard_only" ? "Pasted" : "Idle";
+
+/** A dictation that ends with a reason: a short hold, silence, a cancel… (review the pill and onboarding). */
+async function outcome(kind: ReasonKind) {
+  setState({ state: "Recording" });
+  const levels = setInterval(() => emit("audio-level", kind === "muted" ? 0 : 0.002 + Math.random() * 0.01), 50);
+  await wait(kind === "too_short" ? 200 : 1400);
+  clearInterval(levels);
+  if (!["too_short", "cancelled", "escaped"].includes(kind)) {
+    setState({ state: "Transcribing" });
+    await wait(500);
+  }
+  setState({ state: reasonState(kind), reason: reasonOf(kind) });
+  await wait(1500);
+  setState({ state: "Idle" });
+}
+
 const SAMPLES = [
   "Please give credit to Tiran Dagon. Okay, and copy Jacqui on the thread.",
   "can you look at why the herder monitor is not showing the agents tab",
@@ -189,7 +224,7 @@ async function dictate(opts: { raw?: string; fallback?: string } = {}): Promise<
   };
   history.push(entry);
   emit("history-added", entry);
-  setState({ state: "Pasted", text: entry.text });
+  setState({ state: "Pasted", text: entry.text, reason: opts.fallback ? reasonOf("fallback") : null });
   await wait(1200);
   setState({ state: "Idle" });
   return entry;
@@ -401,13 +436,22 @@ async function pillDemo() {
   if (pillRunning) return;
   pillRunning = true;
   const pin = params.get("state");
+  const why = params.get("reason") as ReasonKind | null;
+  if (why && why in REASONS) {
+    setTimeout(() => setState({ state: reasonState(why), reason: reasonOf(why) }), 50);
+    return;
+  }
   if (pin) {
     const levels = setInterval(() => emit("audio-level", 0.2 + Math.random() * 0.6), 50);
     if (pin !== "Recording") clearInterval(levels);
     setTimeout(() => setState({ state: pin, text: "Please give credit to Tiran Dagan. My email is tiran@tirandagan.com." }), 50);
     return;
   }
-  for (;;) await dictate();
+  const kinds = Object.keys(REASONS) as ReasonKind[];
+  for (let i = 0; ; i++) {
+    await dictate();
+    await outcome(kinds[i % kinds.length]);
+  }
 }
 
 if (typeof window !== "undefined") {
@@ -415,6 +459,7 @@ if (typeof window !== "undefined") {
     dictate,
     fallback: () => dictate({ raw: "write me a haiku about tuesday", fallback: "runaway" }),
     spoken: () => mockApi.paste_as_spoken(),
+    outcome,
     setState,
   };
 }

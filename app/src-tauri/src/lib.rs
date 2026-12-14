@@ -137,7 +137,7 @@ pub fn run() {
                 data_dir: data_dir.clone(),
                 store,
                 settings: Mutex::new(initial.clone()),
-                state: Mutex::new(DictationState::Idle),
+                state: Mutex::new(DictationState::IDLE),
                 engine,
                 hotkey: Mutex::new(None),
                 models: Mutex::new(models::model_status(&data_dir)),

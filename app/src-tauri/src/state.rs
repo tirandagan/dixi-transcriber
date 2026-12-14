@@ -34,6 +34,8 @@ use crate::store::{HistoryEntry, Store};
 const MIN_HOLD: Duration = Duration::from_millis(350);
 const PASTED_FOR: Duration = Duration::from_millis(1200);
 const ERROR_FOR: Duration = Duration::from_secs(2);
+/// How long a reason (too short, nothing heard, cancelled, pasted as heard…) stays on the pill.
+const REASON_FOR: Duration = Duration::from_millis(1500);
 const LEVEL_EVERY: Duration = Duration::from_millis(50);
 const TEST_SECONDS: Duration = Duration::from_secs(4);
 /// How often the loop looks at deadlines while dictations are in flight.
@@ -51,25 +53,191 @@ pub const LOADING_DETAIL: &str = "Loading models… your words are saved";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DictationState {
-    Idle,
+    /// `reason`: why the last dictation pasted nothing, shown for `REASON_FOR`.
+    Idle { reason: Option<Reason> },
     Recording { since: Instant },
     Transcribing,
-    Pasted { text: String },
-    Error(String),
+    /// `reason`: pasted, but not as usual (without cleanup, or only copied).
+    Pasted { text: String, reason: Option<Reason> },
+    /// `msg` is the technical message (logged, and shown when there is no reason).
+    Error { msg: String, reason: Option<Reason> },
     Paused,
 }
 
 impl DictationState {
+    pub const IDLE: DictationState = DictationState::Idle { reason: None };
+
     pub fn name(&self) -> &'static str {
         match self {
-            DictationState::Idle => "idle",
+            DictationState::Idle { .. } => "idle",
             DictationState::Recording { .. } => "recording",
             DictationState::Transcribing => "transcribing",
             DictationState::Pasted { .. } => "pasted",
-            DictationState::Error(_) => "error",
+            DictationState::Error { .. } => "error",
             DictationState::Paused => "paused",
         }
     }
+
+    pub fn reason(&self) -> Option<&Reason> {
+        match self {
+            DictationState::Idle { reason } | DictationState::Pasted { reason, .. } | DictationState::Error { reason, .. } => {
+                reason.as_ref()
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Why a dictation ended the way it did, when that was not a plain paste. Carried by `Idle`
+/// (nothing pasted), `Pasted` (pasted, but not as usual) and `Error`; the pill shows it for
+/// `REASON_FOR`, and the tray's status line says the same sentence meanwhile.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reason {
+    /// Hold mode: released under `MIN_HOLD`.
+    TooShort,
+    /// The recording had sound but no words came out of it.
+    Silence,
+    /// The recording was (almost) digital silence: a muted or dead microphone.
+    Muted,
+    /// Words were heard, but only filler ("um", "uh"), which cleanup removes.
+    FillerOnly,
+    /// Hold mode: another key went down while the hotkey was held.
+    Cancelled,
+    /// Escape stopped the recording.
+    Escaped,
+    /// The hotkey was pressed during a microphone test (Settings, onboarding).
+    Busy,
+    /// The hotkey was pressed while dictation is paused.
+    Paused,
+    /// The text could not be pasted, so it is only on the clipboard.
+    PasteBlocked,
+    /// Settings say clipboard only: the text was copied, not pasted.
+    ClipboardOnly,
+    /// The transcript was pasted without cleanup; the engine's fallback string says why.
+    Fallback(String),
+    /// The microphone would not open.
+    Mic,
+}
+
+/// How a reason looks: `off` is grey (nothing went wrong, nothing to do), `hot` is orange (the
+/// user should do something), `ok` is teal (the words arrived, with a note).
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Tone {
+    Off,
+    Hot,
+    Ok,
+}
+
+/// A reason in words, as sent with `dictation-state`.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct ReasonView {
+    pub kind: &'static str,
+    /// What happened, short enough for the pill's line.
+    pub text: String,
+    /// What to do or why, after a "·"; may be empty.
+    pub hint: String,
+    /// The pill's mono tag.
+    pub tag: &'static str,
+    pub tone: Tone,
+}
+
+impl ReasonView {
+    /// The one sentence: the tray's status line and the onboarding step say this.
+    pub fn sentence(&self) -> String {
+        if self.hint.is_empty() { self.text.clone() } else { format!("{} · {}", self.text, self.hint) }
+    }
+}
+
+/// "⌘V" on macOS, "Ctrl+V" elsewhere.
+fn paste_chord() -> &'static str {
+    if cfg!(target_os = "macos") { "⌘V" } else { "Ctrl+V" }
+}
+
+impl Reason {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Reason::TooShort => "too_short",
+            Reason::Silence => "silence",
+            Reason::Muted => "muted",
+            Reason::FillerOnly => "filler_only",
+            Reason::Cancelled => "cancelled",
+            Reason::Escaped => "escaped",
+            Reason::Busy => "busy",
+            Reason::Paused => "paused",
+            Reason::PasteBlocked => "paste_blocked",
+            Reason::ClipboardOnly => "clipboard_only",
+            Reason::Fallback(_) => "fallback",
+            Reason::Mic => "mic",
+        }
+    }
+
+    /// The words for this reason; `key` is the hotkey's label ("fn", "Right Ctrl", "⇧⌘B").
+    pub fn view(&self, key: &str) -> ReasonView {
+        let (text, hint, tag, tone): (&str, String, &'static str, Tone) = match self {
+            Reason::TooShort => ("Too quick to catch", format!("hold {key} a little longer"), "TOO SHORT", Tone::Off),
+            Reason::Silence => ("Didn't hear any words", "try again a little closer to the mic".into(), "NOTHING HEARD", Tone::Off),
+            Reason::Muted => ("The microphone sent only silence", "check it isn't muted".into(), "MIC SILENT", Tone::Hot),
+            Reason::FillerOnly => ("Nothing to paste", "only filler words were heard".into(), "NOTHING HEARD", Tone::Off),
+            Reason::Cancelled => ("Cancelled", format!("another key was pressed while holding {key}"), "CANCELLED", Tone::Off),
+            Reason::Escaped => ("Cancelled", "Escape stops without pasting".into(), "CANCELLED", Tone::Off),
+            Reason::Busy => ("Testing the microphone", format!("use {key} again when the test ends"), "BUSY", Tone::Off),
+            Reason::Paused => ("Dictation is paused", "resume it from the menu bar".into(), "PAUSED", Tone::Off),
+            Reason::PasteBlocked => ("Couldn't paste here", format!("it's on the clipboard, press {}", paste_chord()), "COPIED", Tone::Hot),
+            Reason::ClipboardOnly => ("Copied", format!("press {} to paste", paste_chord()), "COPIED", Tone::Ok),
+            Reason::Fallback(why) => ("Pasted as heard", fallback_hint(why).into(), "AS HEARD", Tone::Ok),
+            Reason::Mic => ("Microphone unavailable", "check it's connected and Dixi may use it".into(), "NO MIC", Tone::Hot),
+        };
+        ReasonView { kind: self.kind(), text: text.into(), hint, tag, tone }
+    }
+}
+
+/// Why cleanup was skipped, for the engine's fallback strings (`llm.rs`, `engine.rs`, `state.rs`).
+fn fallback_hint(why: &str) -> &'static str {
+    match why {
+        "slow" => "cleanup took too long",
+        "cleanup model warming up" => "cleanup was still starting up",
+        "cleanup model not loaded" => "the cleanup model isn't loaded",
+        "engine restarted" => "the speech engine restarted",
+        "truncated" => "too long to tidy in one go",
+        "empty" | "runaway" | "duplicated" => "the tidied version didn't match what you said",
+        w if w.starts_with("error") => "cleanup ran into an error",
+        _ => "without cleanup",
+    }
+}
+
+/// Below this peak (about -54 dBFS) a recording is silence from the device, not a quiet room.
+const MUTED_PEAK: f32 = 0.002;
+
+/// Why a dictation gave nothing to paste: no words from a silent device, no words, or only filler.
+pub fn empty_reason(raw: &str, peak: f32) -> Reason {
+    if !raw.trim().is_empty() {
+        Reason::FillerOnly
+    } else if peak < MUTED_PEAK {
+        Reason::Muted
+    } else {
+        Reason::Silence
+    }
+}
+
+/// The reason for a paste that went wrong: a clipboard failure has none (the text is not even
+/// copied, so the error is shown as it is).
+pub fn paste_error_reason(err: &str) -> Option<Reason> {
+    (!err.starts_with("clipboard")).then_some(Reason::PasteBlocked)
+}
+
+/// The note on a successful paste: cleanup skipped, else clipboard only, else none.
+pub fn pasted_reason(fallback: Option<&str>, paste: bool) -> Option<Reason> {
+    match fallback {
+        Some(f) => Some(Reason::Fallback(f.to_string())),
+        None if !paste => Some(Reason::ClipboardOnly),
+        None => None,
+    }
+}
+
+/// Largest absolute sample: how loud the recording got.
+fn peak(pcm: &[f32]) -> f32 {
+    pcm.iter().fold(0.0, |m, s| m.max(s.abs()))
 }
 
 /// Payload of the `dictation-state` event.
@@ -80,16 +248,19 @@ pub struct StatePayload {
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<ReasonView>,
 }
 
-impl From<&DictationState> for StatePayload {
-    fn from(s: &DictationState) -> Self {
+impl StatePayload {
+    /// `key` is the hotkey's label, for reasons that name it.
+    pub fn new(s: &DictationState, key: &str) -> Self {
         let (text, detail) = match s {
-            DictationState::Pasted { text } => (Some(text.clone()), None),
-            DictationState::Error(msg) => (None, Some(msg.clone())),
+            DictationState::Pasted { text, .. } => (Some(text.clone()), None),
+            DictationState::Error { msg, reason: None } => (None, Some(msg.clone())),
             _ => (None, None),
         };
-        StatePayload { state: s.name(), text, detail }
+        StatePayload { state: s.name(), text, detail, reason: s.reason().map(|r| r.view(key)) }
     }
 }
 
@@ -142,7 +313,8 @@ pub fn set_state(app: &AppHandle, new: DictationState) {
 pub fn set_state_detail(app: &AppHandle, new: DictationState, detail: Option<&str>) {
     let shared = app.state::<SharedState>();
     *shared.state.lock().unwrap() = new.clone();
-    let mut payload = StatePayload::from(&new);
+    let key = crate::hotkey::key_label(&shared.settings().hotkey);
+    let mut payload = StatePayload::new(&new, &key);
     if let Some(d) = detail {
         payload.detail = Some(d.to_string());
     }
@@ -312,6 +484,8 @@ struct Rec {
     since: Instant,
     /// A test recording: stop at the deadline and answer here instead of pasting.
     test: Option<(Instant, oneshot::Sender<Result<Outcome, String>>)>,
+    /// The hotkey was pressed during a test recording: say why nothing happens.
+    busy: bool,
 }
 
 /// A recording handed to the engine and not pasted yet.
@@ -325,6 +499,8 @@ struct Pending {
     paste: bool,
     test: Option<oneshot::Sender<Result<Outcome, String>>>,
     resent: bool,
+    /// The recording's loudest sample: tells a muted microphone from a quiet speaker.
+    peak: f32,
 }
 
 impl Pending {
@@ -374,7 +550,7 @@ impl Core {
             Msg::Key(ev, at) => self.key(w, ev, at),
             Msg::SetPaused(true) => {
                 if self.rec.is_some() {
-                    self.cancel(w);
+                    self.cancel(w, None);
                 }
                 self.paused = true;
                 w.mic_warm(false);
@@ -426,7 +602,8 @@ impl Core {
     }
 
     fn key(&mut self, w: &mut impl World, ev: KeyEvent, at: Instant) {
-        if self.rec.as_ref().is_some_and(|r| r.test.is_some()) {
+        if let Some(r) = self.rec.as_mut().filter(|r| r.test.is_some()) {
+            r.busy |= ev == KeyEvent::Down;
             return;
         }
         let mode = w.settings().mode;
@@ -438,6 +615,9 @@ impl Core {
         };
         log::info!("key: {ev:?} in {name} ({} ms old, {} in progress)", at.elapsed().as_millis(), self.queue.len());
         if self.paused && self.rec.is_none() {
+            if ev == KeyEvent::Down {
+                self.note(Reason::Paused);
+            }
             return;
         }
         let Some(since) = self.rec.as_ref().map(|r| r.since) else {
@@ -449,14 +629,14 @@ impl Core {
         };
         let held = at.saturating_duration_since(since);
         match (ev, mode) {
-            (KeyEvent::Escape, _) => self.cancel(w),
-            (KeyEvent::Up, Mode::Hold) if held < MIN_HOLD => self.cancel(w),
+            (KeyEvent::Escape, _) => self.cancel(w, Some(Reason::Escaped)),
+            (KeyEvent::Up, Mode::Hold) if held < MIN_HOLD => self.cancel(w, Some(Reason::TooShort)),
             (KeyEvent::Up, Mode::Hold) => self.finish(w),
             (KeyEvent::Other, Mode::Hold) => {
                 if self.own_keys.is_some_and(|(from, to)| at >= from && at <= to) {
                     log::info!("key: Other from our own paste, ignored");
                 } else {
-                    self.cancel(w);
+                    self.cancel(w, Some(Reason::Cancelled));
                 }
             }
             (KeyEvent::Down, Mode::Toggle) if held >= MIN_HOLD => self.finish(w),
@@ -477,23 +657,33 @@ impl Core {
                     w.hush();
                 }
                 self.banner = None;
-                self.rec = Some(Rec { since: at, test: None });
+                self.rec = Some(Rec { since: at, test: None, busy: false });
                 true
             }
             Err(e) => {
-                self.fail(w, format!("Microphone: {e}"));
+                self.fail_with(w, format!("Microphone: {e}"), Some(Reason::Mic));
                 false
             }
         }
     }
 
-    fn cancel(&mut self, w: &mut impl World) {
+    /// Drops the recording; `reason` (none when pausing) says why on the pill.
+    fn cancel(&mut self, w: &mut impl World, reason: Option<Reason>) {
         let Some(rec) = self.rec.take() else { return };
         let _ = w.mic_stop();
         w.restore();
         if let Some((_, reply)) = rec.test {
             let _ = reply.send(Err("cancelled".into()));
         }
+        if let Some(r) = reason {
+            log::info!("key: recording dropped ({})", r.kind());
+            self.note(r);
+        }
+    }
+
+    /// Shows why nothing was pasted, for `REASON_FOR`.
+    fn note(&mut self, reason: Reason) {
+        self.banner = Some((DictationState::Idle { reason: Some(reason) }, Instant::now() + REASON_FOR));
     }
 
     /// Ends the recording and hands it to the engine.
@@ -506,6 +696,7 @@ impl Core {
             w.sound(Sound::Stop);
         }
         job.raw_only = !settings.cleanup;
+        let peak = peak(&job.pcm16k);
         let seq = self.next_seq;
         self.next_seq += 1;
         log::info!("queue: #{seq} submitted ({:.1} s, {} ahead)", job.seconds, self.queue.len());
@@ -519,6 +710,7 @@ impl Core {
             paste: settings.paste,
             test: rec.test.map(|(_, reply)| reply),
             resent: false,
+            peak,
         });
     }
 
@@ -586,7 +778,7 @@ impl Core {
         if let Some(reply) = p.test {
             let _ = reply.send(result.clone());
             match result {
-                Ok(o) => self.banner = Some((DictationState::Pasted { text: o.text }, Instant::now() + PASTED_FOR)),
+                Ok(o) => self.banner = Some((DictationState::Pasted { text: o.text, reason: None }, Instant::now() + PASTED_FOR)),
                 Err(e) => self.fail(w, e),
             }
             return;
@@ -599,8 +791,9 @@ impl Core {
             }
         };
         if outcome.text.trim().is_empty() {
-            log::info!("deliver: #{} nothing to paste", p.seq);
-            return;
+            let reason = empty_reason(&outcome.raw, p.peak);
+            log::info!("deliver: #{} nothing to paste ({}, peak {:.4})", p.seq, reason.kind(), p.peak);
+            return self.note(reason);
         }
         let from = Instant::now();
         let pasted = w.paste(&outcome.text, p.paste);
@@ -609,26 +802,46 @@ impl Core {
         match pasted {
             Ok(()) => {
                 log::info!("deliver: #{} pasted{}", p.seq, outcome.fallback.as_deref().map(|f| format!(" (fallback: {f})")).unwrap_or_default());
-                self.banner = Some((DictationState::Pasted { text: outcome.text }, Instant::now() + PASTED_FOR));
+                let reason = pasted_reason(outcome.fallback.as_deref(), p.paste);
+                let until = Instant::now() + if reason.is_some() { REASON_FOR } else { PASTED_FOR };
+                self.banner = Some((DictationState::Pasted { text: outcome.text, reason }, until));
             }
-            Err(e) => self.fail(w, format!("Paste failed: {e} (text is on the clipboard)")),
+            Err(e) => {
+                let reason = paste_error_reason(&e);
+                let msg = match reason {
+                    Some(_) => format!("Paste failed: {e} (text is on the clipboard)"),
+                    None => format!("Paste failed: {e}"),
+                };
+                self.fail_with(w, msg, reason);
+            }
         }
     }
 
     fn fail(&mut self, w: &mut impl World, msg: String) {
+        self.fail_with(w, msg, None);
+    }
+
+    fn fail_with(&mut self, w: &mut impl World, msg: String, reason: Option<Reason>) {
         log::error!("{msg}");
         if w.settings().cues {
             w.sound(Sound::Error);
         }
-        self.banner = Some((DictationState::Error(msg), Instant::now() + ERROR_FOR));
+        self.banner = Some((DictationState::Error { msg, reason }, Instant::now() + ERROR_FOR));
     }
 
     /// What the pill, tray and board should show now; pushed only when it changed.
     fn render(&mut self, w: &mut impl World) {
         let waiting = self.queue.len();
         let (state, detail) = if let Some(r) = &self.rec {
-            let detail = (waiting > 0).then(|| format!("Listening · {waiting} in progress"));
+            let detail = if r.busy {
+                Some(Reason::Busy.view(&crate::hotkey::key_label(&w.settings().hotkey)).sentence())
+            } else {
+                (waiting > 0).then(|| format!("Listening · {waiting} in progress"))
+            };
             (DictationState::Recording { since: r.since }, detail)
+        } else if let Some((s, _)) = self.banner.as_ref().filter(|_| self.paused) {
+            // A key pressed while paused: say so, then back to Paused.
+            (s.clone(), None)
         } else if self.paused {
             (DictationState::Paused, None)
         } else if waiting > 0 {
@@ -641,7 +854,7 @@ impl Core {
         } else if let Some((s, _)) = &self.banner {
             (s.clone(), None)
         } else {
-            (DictationState::Idle, None)
+            (DictationState::IDLE, None)
         };
         let changed_state = self.shown.as_ref().is_none_or(|(s, _)| *s != state);
         if !changed_state && self.shown.as_ref().is_some_and(|(_, d)| *d == detail) {
@@ -673,7 +886,11 @@ mod tests {
         pasted: Vec<String>,
         history: Vec<HistoryEntry>,
         shown: Vec<(String, Option<String>)>,
+        reasons: Vec<Option<&'static str>>,
         sounds: Vec<Sound>,
+        /// The microphone records digital silence.
+        silent: bool,
+        paste_err: Option<String>,
         warm: Vec<bool>,
         prewarms: usize,
         next_pcm: f32,
@@ -685,6 +902,7 @@ mod tests {
         }
         fn show(&mut self, state: &DictationState, detail: Option<&str>) {
             self.shown.push((state.name().to_string(), detail.map(str::to_string)));
+            self.reasons.push(state.reason().map(Reason::kind));
         }
         fn level(&mut self) {}
         fn mic_start(&mut self) -> Result<(), String> {
@@ -698,7 +916,8 @@ mod tests {
             self.recording = false;
             // Each recording is told apart by its one sample.
             self.next_pcm += 1.0;
-            Job { pcm16k: vec![self.next_pcm], raw_only: false, seconds: 1.0 }
+            let sample = if self.silent { 0.0 } else { self.next_pcm };
+            Job { pcm16k: vec![sample], raw_only: false, seconds: 1.0 }
         }
         fn mic_warm(&mut self, on: bool) {
             self.warm.push(on);
@@ -730,7 +949,7 @@ mod tests {
         }
         fn paste(&mut self, text: &str, _paste: bool) -> Result<(), String> {
             self.pasted.push(text.to_string());
-            Ok(())
+            self.paste_err.clone().map_or(Ok(()), Err)
         }
         fn record(&mut self, entry: HistoryEntry) {
             self.history.push(entry);
@@ -763,6 +982,15 @@ mod tests {
 
     fn last_shown(w: &Fake) -> (String, Option<String>) {
         w.shown.last().cloned().unwrap_or_default()
+    }
+
+    /// The state shown last and the kind of its reason.
+    fn last_reason(w: &Fake) -> (String, Option<&'static str>) {
+        (last_shown(w).0, w.reasons.last().copied().flatten())
+    }
+
+    fn outcome(c: &mut Core, w: &mut Fake, seq: u64, o: Outcome, now: Instant) {
+        c.handle(w, Msg::Engine(seq, DictationReply::Done(Ok(o))), now);
     }
 
     #[test]
@@ -896,9 +1124,9 @@ mod tests {
         let t0 = Instant::now();
         c.handle(&mut w, Msg::SetPaused(true), t0);
         assert_eq!(w.warm, vec![false]);
+        assert_eq!(last_shown(&w).0, "paused");
         key(&mut c, &mut w, Down, t0 + ms(100));
         assert!(!w.recording);
-        assert_eq!(last_shown(&w).0, "paused");
         c.handle(&mut w, Msg::SetPaused(false), t0 + ms(200));
         assert_eq!(w.warm, vec![false, true]);
         key(&mut c, &mut w, Down, t0 + ms(300));
@@ -987,5 +1215,209 @@ mod tests {
         c.tick(&mut w, now + PASTED_FOR);
         assert_eq!(last_shown(&w).0, "idle");
         assert_eq!(c.wait(now + PASTED_FOR), None);
+    }
+
+    #[test]
+    fn a_short_tap_says_hold_longer_then_clears() {
+        let (mut c, mut w) = (Core::default(), Fake::default());
+        let t0 = Instant::now();
+        hold(&mut c, &mut w, t0, ms(200));
+        assert_eq!(last_reason(&w), ("idle".into(), Some("too_short")));
+        assert!(w.history.is_empty());
+        c.tick(&mut w, Instant::now() + REASON_FOR);
+        assert_eq!(last_reason(&w), ("idle".into(), None));
+    }
+
+    #[test]
+    fn escape_and_other_keys_say_cancelled() {
+        let (mut c, mut w) = (Core::default(), Fake::default());
+        let t0 = Instant::now();
+        key(&mut c, &mut w, Down, t0);
+        key(&mut c, &mut w, Escape, t0 + ms(500));
+        assert_eq!(last_reason(&w), ("idle".into(), Some("escaped")));
+        key(&mut c, &mut w, Down, t0 + ms(1000));
+        key(&mut c, &mut w, Other, t0 + ms(1500));
+        assert_eq!(last_reason(&w), ("idle".into(), Some("cancelled")));
+    }
+
+    #[test]
+    fn nothing_heard_names_silence_a_muted_mic_or_filler() {
+        // Sound but no words.
+        let (mut c, mut w) = (Core::default(), Fake::default());
+        let t0 = Instant::now();
+        hold(&mut c, &mut w, t0, ms(1000));
+        done(&mut c, &mut w, 0, "", t0 + ms(1100));
+        assert_eq!(last_reason(&w), ("idle".into(), Some("silence")));
+
+        // The device sent zeros.
+        let (mut c, mut w) = (Core::default(), Fake { silent: true, ..Default::default() });
+        hold(&mut c, &mut w, t0, ms(1000));
+        done(&mut c, &mut w, 0, "", t0 + ms(1100));
+        assert_eq!(last_reason(&w), ("idle".into(), Some("muted")));
+
+        // Words, all of them filler, so cleanup left nothing.
+        let (mut c, mut w) = (Core::default(), Fake::default());
+        hold(&mut c, &mut w, t0, ms(1000));
+        outcome(&mut c, &mut w, 0, Outcome { raw: "um uh".into(), ..Default::default() }, t0 + ms(1100));
+        assert_eq!(last_reason(&w), ("idle".into(), Some("filler_only")));
+        assert!(w.pasted.is_empty() && w.history.is_empty());
+    }
+
+    #[test]
+    fn a_press_during_a_mic_test_says_busy() {
+        let (mut c, mut w) = (Core::default(), Fake::default());
+        let t0 = Instant::now();
+        let (reply, _answer) = oneshot::channel();
+        c.handle(&mut w, Msg::TestRecording(reply), t0);
+        assert_eq!(last_shown(&w), ("recording".into(), None));
+        key(&mut c, &mut w, Down, t0 + ms(500));
+        let busy = Reason::Busy.view("fn").sentence();
+        assert_eq!(last_shown(&w), ("recording".into(), Some(busy)));
+        assert_eq!(w.submitted.len(), 0, "the press did not start a dictation");
+    }
+
+    #[test]
+    fn a_press_while_paused_says_paused_then_returns_to_paused() {
+        let (mut c, mut w) = (Core::default(), Fake::default());
+        let t0 = Instant::now();
+        c.handle(&mut w, Msg::SetPaused(true), t0);
+        key(&mut c, &mut w, Down, t0 + ms(100));
+        assert!(!w.recording);
+        assert_eq!(last_reason(&w), ("idle".into(), Some("paused")));
+        c.tick(&mut w, Instant::now() + REASON_FOR);
+        assert_eq!(last_reason(&w), ("paused".into(), None));
+    }
+
+    #[test]
+    fn a_blocked_paste_says_it_is_on_the_clipboard() {
+        let (mut c, mut w) = (Core::default(), Fake { paste_err: Some("paste: not allowed".into()), ..Default::default() });
+        let t0 = Instant::now();
+        hold(&mut c, &mut w, t0, ms(1000));
+        done(&mut c, &mut w, 0, "hello", t0 + ms(1100));
+        assert_eq!(last_reason(&w), ("error".into(), Some("paste_blocked")));
+        assert_eq!(w.history.len(), 1, "the dictation is still in history");
+
+        // The clipboard itself failed: nothing to point at, the error is shown as it is.
+        let (mut c, mut w) = (Core::default(), Fake { paste_err: Some("clipboard: busy".into()), ..Default::default() });
+        hold(&mut c, &mut w, t0, ms(1000));
+        done(&mut c, &mut w, 0, "hello", t0 + ms(1100));
+        assert_eq!(last_reason(&w), ("error".into(), None));
+    }
+
+    #[test]
+    fn a_paste_without_cleanup_or_without_pasting_says_so() {
+        let (mut c, mut w) = (Core::default(), Fake::default());
+        let t0 = Instant::now();
+        hold(&mut c, &mut w, t0, ms(1000));
+        let o = Outcome { raw: "hi".into(), text: "hi".into(), fallback: Some("slow".into()), ..Default::default() };
+        outcome(&mut c, &mut w, 0, o, t0 + ms(1100));
+        assert_eq!(last_reason(&w), ("pasted".into(), Some("fallback")));
+
+        let mut w = Fake::default();
+        w.settings.paste = false;
+        let mut c = Core::default();
+        hold(&mut c, &mut w, t0, ms(1000));
+        done(&mut c, &mut w, 0, "hi", t0 + ms(1100));
+        assert_eq!(last_reason(&w), ("pasted".into(), Some("clipboard_only")));
+
+        let (mut c, mut w) = (Core::default(), Fake::default());
+        hold(&mut c, &mut w, t0, ms(1000));
+        done(&mut c, &mut w, 0, "hi", t0 + ms(1100));
+        assert_eq!(last_reason(&w), ("pasted".into(), None));
+    }
+
+    #[test]
+    fn a_microphone_that_will_not_open_has_a_reason() {
+        let (mut c, mut w) = (Core::default(), Fake { mic_fails: true, ..Default::default() });
+        key(&mut c, &mut w, Down, Instant::now());
+        assert_eq!(last_reason(&w), ("error".into(), Some("mic")));
+    }
+
+    #[test]
+    fn reason_mapping() {
+        assert_eq!(empty_reason("", 0.0), Reason::Muted);
+        assert_eq!(empty_reason("", MUTED_PEAK / 2.0), Reason::Muted);
+        assert_eq!(empty_reason("  ", 0.2), Reason::Silence);
+        assert_eq!(empty_reason("um", 0.0), Reason::FillerOnly);
+        assert_eq!(paste_error_reason("paste: denied"), Some(Reason::PasteBlocked));
+        assert_eq!(paste_error_reason("wayland: paste not available"), Some(Reason::PasteBlocked));
+        assert_eq!(paste_error_reason("clipboard: busy"), None);
+        assert_eq!(pasted_reason(None, true), None);
+        assert_eq!(pasted_reason(None, false), Some(Reason::ClipboardOnly));
+        assert_eq!(pasted_reason(Some("slow"), false), Some(Reason::Fallback("slow".into())));
+        // Every fallback the engine writes has its own words; unknown ones still read plainly.
+        for (why, hint) in [
+            ("slow", "cleanup took too long"),
+            ("cleanup model warming up", "cleanup was still starting up"),
+            ("cleanup model not loaded", "the cleanup model isn't loaded"),
+            ("engine restarted", "the speech engine restarted"),
+            ("truncated", "too long to tidy in one go"),
+            ("runaway", "the tidied version didn't match what you said"),
+            ("duplicated", "the tidied version didn't match what you said"),
+            ("empty", "the tidied version didn't match what you said"),
+            ("error: decode failed", "cleanup ran into an error"),
+            ("something new", "without cleanup"),
+        ] {
+            assert_eq!(Reason::Fallback(why.into()).view("fn").hint, hint, "{why}");
+        }
+        assert_eq!(peak(&[0.1, -0.5, 0.3]), 0.5);
+    }
+
+    /// Every reason's words, as the pill and tray show them with the fn key. A change here is a
+    /// change to what users read: update the snapshot on purpose.
+    #[test]
+    fn reason_copy_snapshot() {
+        let v = if cfg!(target_os = "macos") { "⌘V" } else { "Ctrl+V" };
+        let all = [
+            Reason::TooShort,
+            Reason::Silence,
+            Reason::Muted,
+            Reason::FillerOnly,
+            Reason::Cancelled,
+            Reason::Escaped,
+            Reason::Busy,
+            Reason::Paused,
+            Reason::PasteBlocked,
+            Reason::ClipboardOnly,
+            Reason::Fallback("slow".into()),
+            Reason::Mic,
+        ];
+        let got: Vec<String> = all
+            .iter()
+            .map(|r| {
+                let v = r.view("fn");
+                format!("{} | {:?} | {} | {}", v.kind, v.tone, v.tag, v.sentence())
+            })
+            .collect();
+        let want = [
+            "too_short | Off | TOO SHORT | Too quick to catch · hold fn a little longer".to_string(),
+            "silence | Off | NOTHING HEARD | Didn't hear any words · try again a little closer to the mic".into(),
+            "muted | Hot | MIC SILENT | The microphone sent only silence · check it isn't muted".into(),
+            "filler_only | Off | NOTHING HEARD | Nothing to paste · only filler words were heard".into(),
+            "cancelled | Off | CANCELLED | Cancelled · another key was pressed while holding fn".into(),
+            "escaped | Off | CANCELLED | Cancelled · Escape stops without pasting".into(),
+            "busy | Off | BUSY | Testing the microphone · use fn again when the test ends".into(),
+            "paused | Off | PAUSED | Dictation is paused · resume it from the menu bar".into(),
+            format!("paste_blocked | Hot | COPIED | Couldn't paste here · it's on the clipboard, press {v}"),
+            format!("clipboard_only | Ok | COPIED | Copied · press {v} to paste"),
+            "fallback | Ok | AS HEARD | Pasted as heard · cleanup took too long".into(),
+            "mic | Hot | NO MIC | Microphone unavailable · check it's connected and Dixi may use it".into(),
+        ];
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn the_payload_carries_the_reason_in_words() {
+        let s = DictationState::Idle { reason: Some(Reason::TooShort) };
+        let json = serde_json::to_value(StatePayload::new(&s, "Right Ctrl")).unwrap_or_default();
+        assert_eq!(
+            json,
+            json!({"state": "idle", "reason": {"kind": "too_short", "text": "Too quick to catch",
+                "hint": "hold Right Ctrl a little longer", "tag": "TOO SHORT", "tone": "off"}})
+        );
+        // An error without a reason keeps its message in `detail`, as before.
+        let e = DictationState::Error { msg: "the speech engine stopped answering".into(), reason: None };
+        let json = serde_json::to_value(StatePayload::new(&e, "fn")).unwrap_or_default();
+        assert_eq!(json, json!({"state": "error", "detail": "the speech engine stopped answering"}));
     }
 }

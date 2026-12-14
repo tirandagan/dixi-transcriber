@@ -98,7 +98,15 @@ export interface Status {
 
 export interface EvalCase { input: string; output: string; ms: number; fallback: string | null }
 
-export interface DictationStateEvent { state: string; text?: string | null; detail?: string | null }
+/** `dictation-state` names, as `api.ts` hands them on (Rust sends them in lower case). */
+export type DictationStateName = "Idle" | "Recording" | "Transcribing" | "Pasted" | "Error" | "Paused";
+/** Why a dictation ended without a plain paste (`state::Reason` in Rust, which writes the words). */
+export type ReasonKind =
+  | "too_short" | "silence" | "muted" | "filler_only" | "cancelled" | "escaped" | "busy" | "paused"
+  | "paste_blocked" | "clipboard_only" | "fallback" | "mic";
+/** off: nothing to do; hot: the user should act; ok: the words arrived, with a note. */
+export interface Reason { kind: ReasonKind; text: string; hint: string; tag: string; tone: "off" | "hot" | "ok" }
+export interface DictationStateEvent { state: string; text?: string | null; detail?: string | null; reason?: Reason | null }
 export interface PillNote { text: string; tag?: string | null }
 export interface ModelProgress { kind: ModelKind; bytes: number; total: number }
 

@@ -1,29 +1,50 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, hotkeyLabel, editsLabel, type PillNote, type Status } from "$lib/api";
+  import { api, hotkeyLabel, type PillNote, type Reason, type Status } from "$lib/api";
+  import { pillView, meter, bars, QUIET, BARS } from "$lib/pill";
 
   let phase = $state("Idle");
   let text = $state("");
-  // "Loading models… your words are saved", "Transcribing… 1 more waiting", "Listening · 1 in progress".
+  // "Loading models… your words are saved", "Transcribing… 1 more waiting", "Listening · 1 in progress",
+  // or an error's message.
   let detail = $state("");
-  let level = $state(0);
+  let reason = $state<Reason | null>(null);
+  // Recent levels on a speech scale (0..1), newest last, 50 ms apart.
+  let levels = $state<number[]>([]);
   let status = $state<Status | null>(null);
   // Edits in the dictation just pasted (its history line arrives just before "Pasted").
   let edits = $state(0);
   let note = $state<PillNote | null>(null);
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
+  // The running time while recording, counted here from when "Recording" arrived.
+  let since = 0;
+  let seconds = $state(0);
+  let clockTimer: ReturnType<typeof setInterval> | undefined;
 
   onMount(() => {
     document.documentElement.classList.add("pill");
     const subs = [
       api.onDictationState((e) => {
+        if (e.state === "Recording" && phase !== "Recording") {
+          since = performance.now();
+          seconds = 0;
+          levels = [];
+          clearInterval(clockTimer);
+          clockTimer = setInterval(() => (seconds = (performance.now() - since) / 1000), 250);
+        }
+        if (e.state !== "Recording") {
+          clearInterval(clockTimer);
+          levels = [];
+        }
         phase = e.state;
-        detail = e.state === "Recording" || e.state === "Transcribing" ? (e.detail ?? "") : "";
+        detail = e.detail ?? "";
+        reason = e.reason ?? null;
         if (e.state === "Recording") note = null;
         if (e.state === "Pasted") text = e.text ?? "";
-        if (e.state !== "Recording") level = 0;
       }),
-      api.onAudioLevel((rms) => (level = rms)),
+      api.onAudioLevel((rms) => {
+        if (phase === "Recording") levels = [...levels.slice(-(BARS + 2)), meter(rms)];
+      }),
       api.onHistoryAdded((e) => {
         if (e.mode !== "learn") edits = e.changes.length;
       }),
@@ -35,35 +56,34 @@
       api.onStatusChanged((v) => (status = v)),
     ];
     api.get_status().then((v) => (status = v));
-    return () => subs.forEach((p) => p.then((un) => un()));
+    return () => {
+      clearInterval(clockTimer);
+      subs.forEach((p) => p.then((un) => un()));
+    };
   });
 
-  const noting = $derived(note !== null && phase !== "Recording" && phase !== "Transcribing");
-  const tone = $derived(
-    phase === "Recording" ? "rec" : phase === "Transcribing" ? "hot" : phase === "Pasted" || noting ? "ok" : "off",
-  );
   const key = $derived(status ? hotkeyLabel(status.hotkey).toUpperCase() : "FN");
-  const hint = $derived(status?.mode === "Toggle" ? `TAP ${key} TO STOP` : `RELEASE ${key}`);
-  const line = $derived(
-    noting ? note!.text : detail ? detail : phase === "Recording" ? "Listening…" : phase === "Transcribing" ? "Transcribing…" : phase === "Pasted" ? text || "Pasted" : phase === "Paused" ? "Paused" : "Ready",
+  const noting = $derived(note !== null && phase !== "Recording" && phase !== "Transcribing");
+  const view = $derived(
+    pillView({ phase, text, detail, reason, note: noting ? note : null, key, toggle: status?.mode === "Toggle", edits, seconds }),
   );
+  const heights = $derived(bars(levels));
+  // The speaker paused: the bars settle and breathe, so the pill still reads as listening.
+  const quiet = $derived(levels.slice(-3).every((l) => l < QUIET));
 </script>
 
-<div class="pill {tone}" role="status" aria-live="polite">
-  <span class="dot {tone}" aria-hidden="true"></span>
-  <span class="body">
-    <span class="line">{line}</span>
-    {#if phase === "Recording"}
-      <span class="meter" aria-hidden="true"><span style="transform: scaleX({Math.min(1, level * 1.4)})"></span></span>
-    {/if}
-  </span>
+<div class="pill {view.tone}" class:wide={view.wide} role="status" aria-live="polite">
+  <span class="dot {view.tone}" aria-hidden="true"></span>
   {#if phase === "Recording"}
-    <span class="tag hint">{hint}</span>
-  {:else if noting}
-    {#if note?.tag}<span class="tag">{note.tag}</span>{/if}
-  {:else if phase === "Pasted"}
-    <span class="tag">PASTED{edits ? ` · ${editsLabel(edits).toUpperCase()}` : ""}</span>
+    <span class="bars" class:quiet aria-hidden="true">
+      {#each heights as h, i}<span style="transform: scaleY({h}); animation-delay: {i * 120}ms"></span>{/each}
+    </span>
   {/if}
+  <span class="body">
+    <span class="line">{view.line}</span>
+    {#if view.sub}<span class="sub">{view.sub}</span>{/if}
+  </span>
+  {#if view.tag}<span class="tag {view.tone}">{view.tag}</span>{/if}
 </div>
 
 <style>
@@ -72,11 +92,15 @@
     background: transparent;
     overflow: hidden;
   }
+  /* The window is 360 px wide and ignores the mouse; the strip sits centred in it. */
+  :global(html.pill body) {
+    display: flex;
+    justify-content: center;
+  }
   .pill {
     width: 280px;
     height: 44px;
-    display: grid;
-    grid-template-columns: 8px minmax(0, 1fr) auto;
+    display: flex;
     align-items: center;
     gap: 12px;
     padding: 0 16px;
@@ -86,12 +110,22 @@
     user-select: none;
     -webkit-user-select: none;
     cursor: default;
+    transition: width var(--move) var(--ease), border-color 160ms var(--ease);
+  }
+  .pill.wide {
+    width: 360px;
   }
   .pill.rec {
     border-color: rgba(248, 113, 113, 0.45);
   }
   .pill.ok {
     border-color: rgba(45, 212, 191, 0.45);
+  }
+  .pill.hot.wide {
+    border-color: rgba(251, 146, 60, 0.45);
+  }
+  .dot {
+    flex: none;
   }
   .dot.rec {
     animation: pulse 0.9s ease-in-out infinite alternate;
@@ -105,38 +139,76 @@
       opacity: 0.6;
     }
   }
+  /* The level meter: five red bars that follow the voice and, in a pause, settle low and breathe. */
+  .bars {
+    flex: none;
+    height: 16px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .bars span {
+    width: 3px;
+    height: 16px;
+    border-radius: 2px;
+    background: var(--rec);
+    transition: transform 80ms linear;
+  }
+  .bars.quiet span {
+    animation: breathe 0.9s ease-in-out infinite alternate;
+  }
+  @keyframes breathe {
+    from {
+      opacity: 0.55;
+    }
+    to {
+      opacity: 1;
+      scale: 1 1.6;
+    }
+  }
   .body {
+    flex: 1;
     min-width: 0;
     display: grid;
-    gap: 5px;
+    gap: 1px;
   }
-  .line {
+  .line,
+  .sub {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .line {
     font-size: 13px;
+    line-height: 16px;
     font-weight: 500;
   }
-  .meter {
-    width: 100%;
-    height: 2px;
-    border-radius: 2px;
-    background: rgba(226, 232, 240, 0.1);
-    overflow: hidden;
-  }
-  .meter span {
-    display: block;
-    height: 100%;
-    background: var(--rec);
-    transform-origin: left;
-    transition: transform 50ms linear;
+  .sub {
+    font-size: 12px;
+    line-height: 15px;
+    color: var(--muted);
   }
   .tag {
+    flex: none;
     font: 600 10px/1 var(--mono);
+    font-variant-numeric: tabular-nums;
     letter-spacing: 0.12em;
+    color: var(--muted);
+  }
+  .tag.ok {
     color: var(--ok);
   }
-  .tag.hint {
-    color: var(--muted);
+  .tag.hot {
+    color: var(--hot);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pill,
+    .bars span {
+      transition: none;
+    }
+    .dot.rec,
+    .bars.quiet span {
+      animation: none;
+    }
   }
 </style>

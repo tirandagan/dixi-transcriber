@@ -54,14 +54,19 @@ pub fn status_line(app: &AppHandle) -> String {
     let settings = shared.settings();
     let key = crate::hotkey::key_label(&settings.hotkey);
     let (asr, llm) = shared.models.lock().unwrap().clone();
-    let text = match shared.state() {
+    let state = shared.state();
+    // The same sentence the pill shows: too short, nothing heard, couldn't paste…
+    if let Some(r) = state.reason() {
+        return format!("● {}", r.view(&key).sentence());
+    }
+    let text = match state {
         DictationState::Recording { .. } => "Listening…".to_string(),
         DictationState::Transcribing if shared.models_loading() => crate::state::LOADING_DETAIL.to_string(),
         DictationState::Transcribing => "Transcribing…".to_string(),
         DictationState::Pasted { .. } => "Pasted".to_string(),
-        DictationState::Error(msg) => msg,
+        DictationState::Error { msg, .. } => msg,
         DictationState::Paused => "Paused".to_string(),
-        DictationState::Idle => {
+        DictationState::Idle { .. } => {
             let downloading: Vec<(u64, u64)> = [&asr, &llm]
                 .iter()
                 .filter_map(|s| match s {

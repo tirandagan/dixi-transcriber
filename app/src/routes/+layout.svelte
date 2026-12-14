@@ -14,7 +14,7 @@
   ] as const;
 
   const bare = $derived(page.url.pathname.startsWith("/pill") || page.url.pathname.startsWith("/onboarding"));
-  const c = $derived(chip(live.status));
+  const c = $derived(chip(live.status, live.reason));
 
   $effect(() => {
     if (!page.url.pathname.startsWith("/pill")) startStatus();

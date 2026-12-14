@@ -1,7 +1,8 @@
 // Shared live status for the main window: loaded once, kept current by `status-changed`.
-import { api, hotkeyLabel, modelReady, type Status } from "./api";
+import { api, hotkeyLabel, modelReady, type Reason, type Status } from "./api";
 
-export const live = $state<{ status: Status | null }>({ status: null });
+/** `reason`: why the last dictation ended without a plain paste, while the pill says so. */
+export const live = $state<{ status: Status | null; reason: Reason | null }>({ status: null, reason: null });
 
 let started = false;
 export function startStatus() {
@@ -9,11 +10,14 @@ export function startStatus() {
   started = true;
   api.get_status().then((s) => (live.status = s));
   api.onStatusChanged((s) => (live.status = s));
+  api.onDictationState((e) => (live.reason = e.reason ?? null));
 }
 
-/** The top-bar chip: "LOCAL · READY · HOLD FN", or what is in the way. */
-export function chip(s: Status | null): { text: string; tone: "ok" | "hot" | "off" | "rec" } {
+/** The top-bar chip: "LOCAL · READY · HOLD FN", what is in the way, or for a moment why the last
+ *  dictation pasted nothing ("LOCAL · TOO SHORT"). */
+export function chip(s: Status | null, reason: Reason | null = null): { text: string; tone: "ok" | "hot" | "off" | "rec" } {
   if (!s) return { text: "LOCAL · STARTING", tone: "off" };
+  if (reason && s.state !== "Recording" && s.state !== "Transcribing") return { text: `LOCAL · ${reason.tag}`, tone: reason.tone };
   const key = hotkeyLabel(s.hotkey).toUpperCase();
   const verb = s.mode === "Hold" ? "HOLD" : "TAP";
   if (s.permissions.accessibility === "Denied" || s.permissions.microphone === "Denied")
