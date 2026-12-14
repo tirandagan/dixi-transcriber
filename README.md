@@ -1,67 +1,90 @@
 # voice-dictate
 
-Push-to-talk dictation for [Claude Code](https://claude.com/claude-code) (or any Mac app) that runs
-entirely on your machine. Hold **fn**, speak, release: your words are transcribed, cleaned up, pasted
-into the focused window and left on the clipboard.
+Talk to Claude Code instead of typing. Hold **fn**, speak, let go: your words appear in the terminal,
+cleaned up and ready to send.
 
-- **Speech-to-text:** [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)
-  (450M params, Apache 2.0) on the Apple GPU through PyTorch MPS, about 0.1 s per utterance.
-- **Cleanup:** a local Qwen3 4B model through [MLX](https://github.com/ml-explore/mlx-lm) that fixes
-  punctuation, turns "first... two... three" into a numbered list, applies self-corrections
-  ("three, no I meant two" → "two"), honours a custom dictionary and never answers what you dictated.
-  0.1 to 0.5 s; the system prompt's attention cache is computed once so prompt length is free.
-- **Glue:** [Hammerspoon](https://www.hammerspoon.org) listens for fn, records with sox, pastes with
-  Cmd+V and plays Tink/Pop cues. A launchd agent keeps the Python server alive at login.
+## Why
 
-This folder is a **Claude Code skill**. Put it at `~/.claude/skills/voice-dictate` and ask Claude to
-"set up voice dictation"; it runs the doctor, installs only what is missing, verifies with a test clip
-and tells you the two permissions macOS makes you grant by hand. Without Claude, the scripts work on
-their own:
+- **No subscription.** Does what Wispr Flow and similar tools charge $10 to $15 a month for, free.
+- **Everything stays on your Mac.** Speech recognition and cleanup run on the Apple GPU. Nothing you
+  say leaves the machine, and it works offline.
+- **Fast.** About 0.1 s to transcribe, under half a second more to clean up.
+- **You own the cleanup.** The system prompt that turns rambling speech into a tidy message is a text
+  file. Change it and the tool behaves the way you want.
+- **It learns your words.** Names, emails and jargon it gets wrong once, it gets right afterwards.
+
+## Install (Claude Code)
 
 ```bash
-bash scripts/doctor.sh     # what is installed, what is missing, how to fix it (changes nothing)
-bash scripts/install.sh    # idempotent install or repair; --update refreshes managed files
-bash scripts/test.sh       # end-to-end check; --full also runs the cleanup regression cases
+git clone https://github.com/tirandagan/voice-dictate ~/.claude/skills/voice-dictate
 ```
 
-Requirements: macOS on Apple silicon, Homebrew. First install downloads about 3.5 GB of models.
+Then, in Claude Code, say:
 
-## Layout
+> Set up voice dictation
 
-| Path | Purpose |
+Claude checks what is already on the machine, installs only what is missing (Hammerspoon, sox, a
+Python environment and about 3.5 GB of models), runs a test, and tells you the two permissions macOS
+makes you grant by hand: Accessibility and Microphone for Hammerspoon. Requires macOS on Apple
+silicon and [Homebrew](https://brew.sh). First install takes a few minutes.
+
+## Features
+
+| Feature | How to use it |
 |---|---|
-| `SKILL.md` | the instructions Claude follows |
-| `scripts/doctor.sh`, `install.sh`, `test.sh`, `hf_models.py` | check, install, verify, model cache |
-| `scripts/banner.sh` | one-time welcome art and credits (marker in `~/voice-dictate/.welcomed`) |
-| `assets/server.py`, `dictate_llm.py` | HTTP server on 127.0.0.1:8765 holding both models |
-| `assets/cleanup_prompt.txt`, `dictionary.txt`, `eval_cleanup.py` | the cleanup rules, your spellings, 13 regression cases |
-| `assets/voice-dictate.lua` | Hammerspoon module: fn listener, recording, menu bar 🎙, paste |
-| `assets/com.voice-dictate.server.plist` | launchd agent template |
-| `references/troubleshooting.md` | symptom → cause → fix |
+| **Push to talk** | Hold fn, speak, release. You hear a tick when recording starts and a pop when it stops. The text is pasted where your cursor is and stays on the clipboard. Press Return to send it to Claude. |
+| **Cleanup** | Fillers go, punctuation comes, "first... second... third" becomes a numbered list, and "take three, no I meant two" becomes "take two". It never answers a question you dictated; it only writes it down. |
+| **Raw mode** | 🎙 menu > untick *Clean up with AI* to paste exactly what was heard. |
+| **Custom dictionary** | 🎙 menu > *Edit dictionary*: one name or term per line, spelled your way. Then *Reload dictionary & prompt*. |
+| **Learn from a mistake** | 🎙 menu > *Correct last dictation...*, fix the text, press *Learn*. The fix applies to every future dictation. Or tell Claude: "dictation wrote Tyrone, I meant Tiran". |
+| **Your own cleanup rules** | 🎙 menu > *Edit cleanup prompt*, then *Reload dictionary & prompt*. Tell it to write British English, keep every "um", or never make lists. |
+| **Toggle mode** | For long dictations: set `TOGGLE_MODE = true` in `~/.hammerspoon/voice-dictate.lua`, *Reload config*. Tap fn to start, tap to stop, Escape to cancel. |
+| **History** | 🎙 menu > *Open history*: every dictation with what was heard and what was pasted. |
+| **Other languages** | 14 languages, or auto-detect: set `DICTATE_LANGUAGE` in `~/Library/LaunchAgents/com.voice-dictate.server.plist` (or ask Claude). |
+| **Spoken punctuation** | "new paragraph", "period", "comma", and emails as "name at domain dot com". |
 
-Installed copies live in `~/voice-dictate/`, `~/.hammerspoon/voice-dictate.lua` and
-`~/Library/LaunchAgents/`. `cleanup_prompt.txt` and `dictionary.txt` are yours to edit and are never
-overwritten; the rest is managed and refreshed by `install.sh --update` (previous copy kept as `.bak`).
+Menu bar icon: 🎙 ready · 🔴 recording · ⏳ transcribing.
 
-## Learning from mistakes
+## Things to say to Claude
 
-Pick 🎙 > **Correct last dictation...**, fix the text, press Learn. The server diffs your version
-against what it pasted, stores the exact `wrong -> right` pairs in `corrections.txt` (applied to every
-future dictation before and after the model, and shown to the model as known mishearings), adds new
-names and emails to `dictionary.txt`, and rebuilds its prompt on the spot. From the terminal:
-`scripts/teach.sh "what it wrote" "what you meant"`.
+- "Set up voice dictation"
+- "Is my dictation working?"
+- "Dictation isn't pasting anything"
+- "The fn key opens the emoji picker when I dictate"
+- "Dictation keeps writing *Dagon* instead of *Dagan*"
+- "Add Supabase, Drizzle and Trigger.dev to my dictation dictionary"
+- "Make the dictation cleanup keep my exact wording and only fix punctuation"
+- "Switch dictation to toggle mode"
+- "Set dictation to auto-detect the language"
+- "Show me my last five dictations"
+- "Move my dictation setup to this new Mac"
 
-## Menu bar
+## Troubleshooting
 
-🎙 idle · 🔴 recording · ⏳ transcribing. The menu toggles AI cleanup, shows server status, opens the
-history log and the dictionary, and restarts the server after you edit the prompt or dictionary.
+Ask Claude first; the skill has a doctor that finds the broken piece and names the fix. The usual ones:
 
-## License and author
+| Symptom | Fix |
+|---|---|
+| Holding fn does nothing, no sound | System Settings > Privacy & Security > **Accessibility** > turn on Hammerspoon, then 🎙 menu > *Reload config*. This permission resets after some macOS updates. |
+| fn also opens the emoji picker or Apple dictation | System Settings > Keyboard > *Press 🌐 key to* > **Do Nothing**. The installer sets this; log out and in if it did not stick. |
+| Tick and pop, but nothing pasted | System Settings > Privacy & Security > **Microphone** > turn on Hammerspoon. Also quit Wispr Flow or any other tool listening for fn. |
+| "Dictation failed (0)" | The server is starting (about 15 s after login) or down. 🎙 menu > *Server status*, then *Restart server*. |
+| ⏳ stays on | 🎙 menu > *Reload config*. |
+| Text lands in the wrong window | It pastes where the keyboard focus is. Click the terminal first; the text is still on the clipboard. |
+| It keeps misspelling a name | 🎙 menu > *Correct last dictation...* once, or ask Claude to teach it. |
 
-MIT. Made by **Tiran Dagan** <tiran@tirandagan.com>.
+Run the checks yourself:
 
-## Acknowledgements
+```bash
+bash ~/.claude/skills/voice-dictate/scripts/doctor.sh    # what is wrong and how to fix it
+bash ~/.claude/skills/voice-dictate/scripts/test.sh      # end-to-end check with a test clip
+```
 
-The cleanup prompt's framing ("the speaker is never talking to you", `<transcript>` wrapper,
-output validators that fall back to the raw transcript) follows patterns from
-[OpenWhispr](https://github.com/OpenWhispr/openwhispr) (MIT).
+## Under the hood
+
+Speech: [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano).
+Cleanup: Qwen3 4B through [MLX](https://github.com/ml-explore/mlx-lm). Hotkey and paste:
+[Hammerspoon](https://www.hammerspoon.org). The cleanup prompt borrows its "the speaker is never
+talking to you" framing from [OpenWhispr](https://github.com/OpenWhispr/openwhispr).
+
+MIT. Made by Tiran Dagan <tiran@tirandagan.com>.
