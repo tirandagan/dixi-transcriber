@@ -2,6 +2,10 @@
 
 <a href="https://github.com/tirandagan/dixi-transcriber"><img src="./docs/cover.webp" width="600" alt="Dixi: hold fn, speak, release. Talk to Claude Code with local models, no subscription." /></a>
 
+https://github.com/user-attachments/assets/07f79d1d-e835-4d65-8811-9fcfd643ec5b
+
+*Twenty seconds of Dixi, with sound.*
+
 Dixi is push-to-talk dictation for people who talk to Claude Code. Hold **fn**, speak, let go:
 your words land in the terminal, cleaned up and ready to send.
 
