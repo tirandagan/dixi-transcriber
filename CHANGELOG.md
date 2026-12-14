@@ -6,6 +6,9 @@ under **Unreleased** until it ships. Plain words, for the people who use the app
 
 ## Unreleased
 
+- Setup: the permission rows refresh the moment you come back from System Settings and say
+  "then come back" while waiting; Input Monitoring is marked optional.
+
 ## 0.1.1 · 2026-12-14
 
 Hotkey

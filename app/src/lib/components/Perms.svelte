@@ -6,19 +6,41 @@
 
   const ITEMS: { key: keyof Permissions; name: string; why: string }[] = [
     { key: "accessibility", name: "Accessibility", why: "Lets it paste into the app you are typing in." },
-    { key: "input_monitoring", name: "Input Monitoring", why: "Lets it notice the hotkey while another app has focus." },
+    { key: "input_monitoring", name: "Input Monitoring", why: "Optional: Accessibility already covers the hotkey. Turn this on only if the key stays dead." },
     { key: "microphone", name: "Microphone", why: "Lets it hear you while the key is held. Audio never leaves this computer." },
   ];
 
+  // The row the user just sent to System Settings; it shows "then come back" until it is granted.
+  let waiting = $state<keyof Permissions | null>(null);
+  let fastUntil = 0;
+
   async function check() {
     perms = await api.check_permissions();
+    if (waiting && perms?.[waiting] === "Granted") waiting = null;
+  }
+
+  async function open(key: keyof Permissions) {
+    waiting = key;
+    fastUntil = Date.now() + 90_000;
+    await api.open_permission_settings(key);
   }
 
   onMount(() => {
     check();
     if (!poll) return;
-    const t = setInterval(check, 2000);
-    return () => clearInterval(t);
+    // WebKit slows timers while the window is in the background, so the state would lag behind
+    // System Settings; re-check the moment the window is back, and poll fast after a click.
+    const t = setInterval(() => { if (Date.now() < fastUntil || document.hasFocus()) check(); }, 500);
+    const slow = setInterval(check, 2000);
+    const back = () => check();
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      clearInterval(t);
+      clearInterval(slow);
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
+    };
   });
 
   const tone = (p: PermState) => (p === "Granted" || p === "NotNeeded" ? "ok" : p === "Denied" ? "hot" : "muted");
@@ -37,8 +59,10 @@
         <p class="state {tone(st)}">{permLabel(st).toUpperCase()}</p>
         {#if st === "Granted"}
           <span></span>
+        {:else if waiting === it.key}
+          <p class="wait">Turn it on in System Settings, then come back.</p>
         {:else}
-          <button class="btn btn-quiet" onclick={() => api.open_permission_settings(it.key)}>Open settings</button>
+          <button class="btn btn-quiet" onclick={() => open(it.key)}>Open settings</button>
         {/if}
       </li>
     {/if}
@@ -77,5 +101,10 @@
   }
   .muted {
     color: var(--muted);
+  }
+  .wait {
+    color: var(--hot);
+    font-size: 12px;
+    line-height: 1.3;
   }
 </style>
