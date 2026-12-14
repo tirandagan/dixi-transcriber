@@ -164,6 +164,7 @@
     if (r === "runaway") return "The cleanup ran on far longer than what was said.";
     if (r === "duplicated") return "The cleanup repeated itself.";
     if (r === "user") return "You pasted it again as spoken.";
+    if (r === "repeated-context") return "The cleanup wrote the previous dictation out again.";
     return `The cleanup failed (${r}).`;
   }
 

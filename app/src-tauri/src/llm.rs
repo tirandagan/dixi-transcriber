@@ -20,7 +20,7 @@ use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::LlamaToken;
 
-use crate::cleanup::{apply_corrections, implausible, is_filler_only, sanitize, wrap_transcript};
+use crate::cleanup::{apply_corrections, cut_repeat, implausible, is_filler_only, repeats_context, sanitize, wrap_continuation, wrap_transcript};
 use crate::engine::{Backend, Placement};
 
 /// The largest context ever allocated (the size every dictation used to get).
@@ -231,9 +231,15 @@ impl<'m> Cleaner<'m> {
 
     /// Greedy generation after the cached prefix, until the model ends its turn, the token budget
     /// runs out or `deadline` passes (checked before every token).
-    fn generate(&mut self, raw: &str, deadline: Option<Instant>) -> Result<(String, Stop), String> {
+    /// `previous`: the dictation this one continues; it goes in the user turn, after the cached
+    /// prefix, so the prefix stays valid.
+    fn generate(&mut self, raw: &str, previous: Option<&str>, deadline: Option<Instant>) -> Result<(String, Stop), String> {
         let model = self.model;
-        let user = format!("<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n", wrap_transcript(raw));
+        let turn = match previous {
+            Some(prev) => wrap_continuation(raw, prev),
+            None => wrap_transcript(raw),
+        };
+        let user = format!("<|im_start|>user\n{turn}<|im_end|>\n<|im_start|>assistant\n");
         let toks = model.vocab().tokenize(user.as_bytes(), false, true);
         let max_tokens = max_new_tokens(model.vocab().tokenize(raw.as_bytes(), false, false).len());
         let need = (toks.len() + max_tokens) as u32;
@@ -268,6 +274,10 @@ impl<'m> Cleaner<'m> {
                 return Ok((text(&out), Stop::Done));
             }
             out.extend(model.vocab().token_to_piece(token, true, None));
+            // writing the previous text out again: stop now, `clean_after` keeps what came first
+            if previous.is_some_and(|p| repeats_context(p, raw, &text(&out))) {
+                return Ok((text(&out), Stop::Done));
+            }
             if n_cur + 1 >= n_ctx {
                 break;
             }
@@ -287,9 +297,15 @@ impl<'m> Cleaner<'m> {
 
     /// `clean` with a deadline: past it, the corrected raw text comes back with fallback "slow".
     pub fn clean_by(&mut self, raw: &str, deadline: Option<Instant>) -> Result<Cleaned, String> {
+        self.clean_after(raw, None, deadline)
+    }
+
+    /// `clean_by` for a dictation that continues `previous` (see `cleanup::wrap_continuation`).
+    /// An output that writes the previous text out again falls back with "repeated-context".
+    pub fn clean_after(&mut self, raw: &str, previous: Option<&str>, deadline: Option<Instant>) -> Result<Cleaned, String> {
         let t = Instant::now();
         let raw = apply_corrections(raw, &self.corrections);
-        let (out, stop) = self.generate(&raw, deadline)?;
+        let (out, stop) = self.generate(&raw, previous, deadline)?;
         let ms = || t.elapsed().as_millis() as u32;
         let text = sanitize(&out);
         match stop {
@@ -297,6 +313,13 @@ impl<'m> Cleaner<'m> {
             Stop::Tokens => return Ok(Cleaned { text: raw, fallback: Some("truncated".into()), ms: ms() }),
             Stop::Time => return Ok(Cleaned { text: raw, fallback: Some("slow".into()), ms: ms() }),
         }
+        let text = match previous {
+            Some(p) if repeats_context(p, &raw, &text) => match cut_repeat(p, &raw, &text) {
+                Some(kept) => kept,
+                None => return Ok(Cleaned { text: raw, fallback: Some("repeated-context".into()), ms: ms() }),
+            },
+            _ => text,
+        };
         let reason = implausible(&raw, &text);
         if reason == Some("empty") && is_filler_only(&raw) {
             return Ok(Cleaned { text: String::new(), fallback: None, ms: ms() }); // filler-only dictation
@@ -362,6 +385,10 @@ impl Llm {
 
     pub fn clean_by(&mut self, raw: &str, deadline: Option<Instant>) -> Result<Cleaned, String> {
         self.cleaner.clean_by(raw, deadline)
+    }
+
+    pub fn clean_after(&mut self, raw: &str, previous: Option<&str>, deadline: Option<Instant>) -> Result<Cleaned, String> {
+        self.cleaner.clean_after(raw, previous, deadline)
     }
 
     pub fn rebuild(&mut self, system_prompt: &str, corrections: Option<Vec<(String, String)>>) -> Result<(), String> {

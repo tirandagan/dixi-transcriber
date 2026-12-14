@@ -60,7 +60,7 @@ let kept: [string, string][] = [];
 const fresh = params.has("fresh");
 let settings: Settings = {
   hotkey: { key: "fn", modifiers: [], label: "fn" }, mode: "Hold", cues: true, quiet_others: true, language: "en", cleanup: true, transcript_style: "Clean",
-  paste: true, pill: true, autostart: true, onboarded: !fresh, memory: "Ready", gpu: "Auto",
+  paste: true, pill: true, autostart: true, onboarded: !fresh, memory: "Ready", gpu: "Auto", join_seconds: 20,
 };
 // `?gpu` previews a CUDA build: the Settings switch and an NVIDIA readout.
 const gpuBuild = params.has("gpu");
@@ -237,6 +237,14 @@ async function dictate(opts: { raw?: string; fallback?: string } = {}): Promise<
   return entry;
 }
 
+/** Continuation cases (cleanup.rs CONTINUATION_CASES): [previous, input, output], measured outputs. */
+const EVAL_CONT: [string | null, string, string][] = [
+  ["Write installation instructions and troubleshooting for Mac.", "and then give sample prompts for the three main use cases", "And then give sample prompts for the three main use cases."],
+  [null, "and the meeting moved to thursday so let's prep on wednesday", "And the meeting moved to Thursday, so let's prep on Wednesday."],
+  ["Two changes:\n1. Rename the get user function to fetch user.\n2. Add a return type.", "three update the tests to match", "3. Update the tests to match."],
+  ["Send the report to Jo on Monday.", "no wait Tuesday not Monday and copy Sam", "Tuesday, not Monday, and copy Sam."],
+];
+
 const EVAL_OUT: [string, string, string | null][] = [
   ["I wanted to take three of them no I meant two of them", "I wanted to take two of them.", null],
   ["There are three things here. First, let's eat it. Two, let's drink it. Three, let's drive.", "There are three things here:\n\n1. Let's eat it.\n2. Let's drink it.\n3. Let's drive.", null],
@@ -345,6 +353,12 @@ export const mockApi: Api = {
       const ms = fallback ? 90 + Math.round(Math.random() * 40) : 140 + Math.round(Math.random() * 320);
       await wait(Math.min(ms * 2, 600));
       const c = { input, output, ms, fallback };
+      out.push(c);
+      emit("eval-progress", c);
+    }
+    for (const [previous, input, output] of EVAL_CONT) {
+      await wait(400);
+      const c = { input, output, ms: 170 + Math.round(Math.random() * 60), fallback: null, previous };
       out.push(c);
       emit("eval-progress", c);
     }

@@ -38,6 +38,9 @@ pub struct HistoryEntry {
     /// Learn entries: rejected edits the user forgot again (taken off `keep.txt`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unkept: Option<Vec<String>>,
+    /// Dictated in pieces: this entry continues the one before it (joined when pasted).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub continued: bool,
 }
 
 /// The most rejected edits kept in `keep.txt` (and so in the prompt); the oldest drop off.

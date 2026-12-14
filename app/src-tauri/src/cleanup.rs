@@ -38,12 +38,28 @@ pub const EVAL_CASES: &[&str] = &[
     "um uh",
 ];
 
+/// Dictations made in pieces: (the tail of what was pasted just before, or `None` when the
+/// dictation came after the join window, the new transcript). Run after `EVAL_CASES`.
+pub const CONTINUATION_CASES: &[(Option<&str>, &str)] = &[
+    // a continuation: the leading "and" must survive (history #33-34 lost it)
+    (Some("Write installation instructions and troubleshooting for Mac."), "and then give sample prompts for the three main use cases"),
+    // a fresh thought after the window: cleaned on its own, as before
+    (None, "and the meeting moved to thursday so let's prep on wednesday"),
+    // a list continued across two bursts: the next item, numbered on
+    (Some("Two changes:\n1. Rename the get user function to fetch user.\n2. Add a return type."), "three update the tests to match"),
+    // a self-correction that spans the join: the pasted text cannot change, so the fix is written out
+    (Some("Send the report to Jo on Monday."), "no wait Tuesday not Monday and copy Sam"),
+];
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct EvalCase {
     pub input: String,
     pub output: String,
     pub ms: u32,
     pub fallback: Option<String>,
+    /// The previous dictation the model was given as context (continuation cases only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
 }
 
 // --- user files -----------------------------------------------------------------------------------
@@ -137,6 +153,97 @@ pub fn build_system_prompt(prompt: &str, dictionary: &[String], corrections: &[(
 
 pub fn wrap_transcript(raw: &str) -> String {
     format!("<transcript>\n{raw}\n</transcript>\n\nOutput only the cleaned transcript.")
+}
+
+// --- dictating in pieces --------------------------------------------------------------------------
+
+/// The most of the previous dictation the model is shown, in characters.
+pub const CONTEXT_CHARS: usize = 240;
+
+/// The end of the previous dictation as context: its last two sentences (or last two lines of a
+/// list), at most `CONTEXT_CHARS`, cut at a word boundary.
+pub fn context_tail(previous: &str) -> String {
+    let text = previous.trim();
+    // sentence ends: ". ", "! ", "? " and line breaks
+    let mut ends: Vec<usize> = Vec::new();
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    for (k, &(j, b)) in chars.iter().enumerate().skip(1) {
+        let a = chars[k - 1].1;
+        // "2. " is a list number, not a sentence end
+        let number = k >= 2 && chars[k - 2].1.is_ascii_digit();
+        if b == '\n' || (".!?".contains(a) && b == ' ' && !number) {
+            ends.push(j);
+        }
+    }
+    let start = if ends.len() >= 2 { ends[ends.len() - 2] } else { 0 };
+    let mut tail = text[start..].trim_start();
+    if tail.chars().count() > CONTEXT_CHARS {
+        let cut = tail.char_indices().rev().nth(CONTEXT_CHARS - 1).map_or(0, |(i, _)| i);
+        tail = &tail[cut..];
+        if let Some(space) = tail.find(char::is_whitespace) {
+            tail = tail[space..].trim_start();
+        }
+    }
+    tail.to_string()
+}
+
+/// The previous text stops mid-sentence (no closing . ! ? or :, quotes and brackets aside).
+pub fn ends_open(previous: &str) -> bool {
+    let last = previous.trim_end().chars().rev().find(|c| !"\"')]”’".contains(*c));
+    !last.is_some_and(|c| ".!?:…".contains(c))
+}
+
+/// The user turn for a dictation that continues the previous one: that text as context (already
+/// written, never repeated) and the instruction to keep the sentence going.
+pub fn wrap_continuation(raw: &str, previous: &str) -> String {
+    let tail = context_tail(previous);
+    let how = if ends_open(&tail) {
+        "It carries on that sentence: start in lower case (names and \"I\" excepted)."
+    } else {
+        "It starts a new sentence: capitalize its first word and end it with punctuation."
+    };
+    let list = if tail.lines().last().is_some_and(|l| l.trim_start().starts_with(|c: char| c.is_ascii_digit() || c == '-')) {
+        " If it adds an item to that list, write it as the next item, numbered on."
+    } else {
+        ""
+    };
+    format!(
+        "Already typed just before the cursor (context only, never output it):\n<previous>\n{tail}\n</previous>\n\n\
+         The transcript below continues that text. {how} Keep its first word, even \"and\", \"or\", \"but\" or \"so\".{list} \
+         If it corrects the typed text, write the correction out in full (\"Tuesday, not Monday\").\n\n\
+         <transcript>\n{raw}\n</transcript>\n\nOutput only the cleaned transcript."
+    )
+}
+
+/// Where the model started writing the previous text out again, as a word index into `out`: four
+/// words in a row from the previous text that the transcript does not have, either at the very
+/// start or once the output has already covered most of the transcript. A correction pair that
+/// turns heard words into the previous text's spelling mid-sentence is not a repeat.
+fn repeat_at(previous: &str, raw: &str, ow: &[String]) -> Option<usize> {
+    let (pw, rw) = (words(&context_tail(previous)), words(raw));
+    let has = |hay: &[String], run: &[String]| hay.windows(run.len()).any(|w| w == run);
+    if pw.len() < 4 {
+        return None;
+    }
+    (0..ow.len().saturating_sub(3)).find(|&i| {
+        let run = &ow[i..i + 4];
+        let covered = rw.iter().filter(|w| ow[..i].contains(w)).count();
+        has(&pw, run) && !has(&rw, run) && (i == 0 || covered * 5 >= rw.len() * 4)
+    })
+}
+
+/// The model wrote the end of the previous text out again (see `repeat_at`).
+pub fn repeats_context(previous: &str, raw: &str, out: &str) -> bool {
+    repeat_at(previous, raw, &words(out)).is_some()
+}
+
+/// The output up to where the model started writing the previous text out again (`None` when it
+/// did not, or when nothing comes before the repeat).
+pub fn cut_repeat(previous: &str, raw: &str, out: &str) -> Option<String> {
+    let starts: Vec<usize> = WORDS.find_iter(out).map(|m| m.start()).collect();
+    let at = repeat_at(previous, raw, &words(out))?;
+    let kept = out[..starts[at]].trim_end();
+    (!words(kept).is_empty()).then(|| kept.to_string())
 }
 
 // --- names that sound alike ----------------------------------------------------------------------
@@ -501,6 +608,74 @@ mod tests {
             vec!["Tiran", "tiran@tirandagan.com", "example.io"]
         );
         assert!(learn_terms("Tiran said", "Tiran said").is_empty());
+    }
+
+    #[test]
+    fn context_is_the_last_two_sentences_bounded() {
+        assert_eq!(context_tail("One. Two! Three?"), "Two! Three?");
+        assert_eq!(context_tail("  Just one sentence  "), "Just one sentence");
+        assert_eq!(context_tail("Steps:\n1. Rename it.\n2. Add a type."), "1. Rename it.\n2. Add a type.");
+        let long = "word ".repeat(100);
+        let t = context_tail(&long);
+        assert!(t.chars().count() <= CONTEXT_CHARS && t.starts_with("word") && t.ends_with("word"), "{t}");
+        assert_eq!(context_tail(""), "");
+        // multi-byte text is cut on a character boundary
+        let wide = "é".repeat(CONTEXT_CHARS + 20);
+        assert!(context_tail(&wide).chars().count() <= CONTEXT_CHARS);
+    }
+
+    #[test]
+    fn open_and_closed_endings() {
+        assert!(!ends_open("Done."));
+        assert!(!ends_open("He said \"go.\""));
+        assert!(!ends_open("Really?)"));
+        assert!(!ends_open("Two changes:"));
+        assert!(ends_open("and then the"));
+        assert!(ends_open("first the build,"));
+        assert!(ends_open(""));
+    }
+
+    #[test]
+    fn continuation_wrapping() {
+        let w = wrap_continuation("and then x", "Earlier. Install it for Mac.");
+        assert!(w.contains("<previous>\nEarlier. Install it for Mac.\n</previous>\n"), "{w}");
+        assert!(w.contains("starts a new sentence") && w.contains("Keep its first word") && !w.contains("numbered on"));
+        assert!(w.ends_with("\n\n<transcript>\nand then x\n</transcript>\n\nOutput only the cleaned transcript."), "{w}");
+        let w = wrap_continuation("the tests", "first fix the build,");
+        assert!(w.contains("start in lower case") && !w.contains("starts a new sentence"));
+        let w = wrap_continuation("three update the tests", "Two changes:\n1. Rename it.\n2. Add a type.");
+        assert!(w.contains("numbered on"));
+        // the plain wrapping is untouched, so the cached prefix and old dictations are unaffected
+        assert!(!wrap_transcript("x").contains("<previous>"));
+    }
+
+    #[test]
+    fn repeated_context_is_caught_and_cut() {
+        let prev = "Write installation instructions and troubleshooting for Mac.";
+        let raw = "and then give prompts";
+        assert!(repeats_context(prev, raw, "Write installation instructions and troubleshooting for Mac. And then give prompts."));
+        // written after the new words (seen with real history pairs)
+        assert!(repeats_context(prev, "yeah", "Yeah. Write installation instructions and troubleshooting for Mac."));
+        assert!(!repeats_context(prev, raw, "And then give prompts."));
+        // the speaker said the same words again: not a repeat
+        assert!(!repeats_context(prev, "troubleshooting for mac again", "Troubleshooting for Mac again."));
+        // a correction pair that spells a heard name as the previous text did is not a repeat
+        let named = "Let's give a hand to Tiran Dagan.";
+        assert!(!repeats_context(named, "Let's give a hand to Tyrone.", "Let's give a hand to Tiran Dagan."));
+        // too little context to judge
+        assert!(!repeats_context("Okay then.", "go", "Okay then. Go."));
+        // the new words are kept, the repeat after them is cut
+        assert_eq!(cut_repeat(prev, "yeah", "Yeah. Write installation instructions and troubleshooting for Mac.").as_deref(), Some("Yeah."));
+        assert_eq!(cut_repeat(prev, "yeah", "Yeah.\nWrite installation instructions and").as_deref(), Some("Yeah."));
+        // a repeat in front leaves nothing to keep
+        assert_eq!(cut_repeat(prev, raw, "Write installation instructions and troubleshooting for Mac. And then give prompts."), None);
+        assert_eq!(cut_repeat(prev, raw, "And then give prompts."), None);
+    }
+
+    #[test]
+    fn continuation_cases_cover_the_four_joins() {
+        assert_eq!(CONTINUATION_CASES.len(), 4);
+        assert_eq!(CONTINUATION_CASES.iter().filter(|(p, _)| p.is_none()).count(), 1);
     }
 
     #[test]

@@ -47,6 +47,17 @@ Runs on your GPU on Windows and Linux
   cannot start the GPU (a driver that is too old, no Vulkan driver) runs on the CPU and says why.
 - The doctor names the installed build and warns when a GPU build is running on the CPU.
 
+The pill says what happened
+- When a dictation does not paste, the pill and the menu say why: too short, nothing heard, the
+  microphone sent silence, only filler words, cancelled, paste blocked (your words are on the
+  clipboard), or pasted without cleanup. Each comes with what to do about it.
+- While you speak, the pill shows live level bars and how long you have been recording.
+
+Dictate in pieces
+- A dictation started within 20 seconds of the last one carries it on: it is pasted with the right
+  space or line break, and the cleanup keeps its "and" or "or" and its list numbers. Settings >
+  Dictation > "Dictate in pieces" sets the window (Off, 10 s, 20 s or 1 min).
+
 - Setup: the permission rows refresh the moment you come back from System Settings and say
   "then come back" while waiting; Input Monitoring is marked optional.
 

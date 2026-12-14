@@ -34,6 +34,8 @@ export interface Settings {
   onboarded: boolean;
   memory: Memory;
   gpu: Gpu;
+  /** Dictating in pieces: seconds after a paste in which the next dictation continues it; 0 = off. */
+  join_seconds: number;
 }
 
 /** This process's footprint (Activity Monitor's Memory column) and the installed RAM, in bytes. */
@@ -73,6 +75,8 @@ export interface HistoryEntry {
   kept?: string[] | null;
   /** Learn entries: rejected edits forgotten again. */
   unkept?: string[] | null;
+  /** Dictated in pieces: continues the entry before it (pasted joined to it). Absent when false. */
+  continued?: boolean;
   /** Microphone level (RMS, 0..1) sampled across the recording, about 48 values. Absent on older entries. */
   levels?: number[] | null;
 }
@@ -107,7 +111,8 @@ export interface Status {
   gpu_build: boolean;
 }
 
-export interface EvalCase { input: string; output: string; ms: number; fallback: string | null }
+/** `previous`: continuation cases only, the earlier dictation given to the model as context. */
+export interface EvalCase { input: string; output: string; ms: number; fallback: string | null; previous?: string | null }
 
 /** `dictation-state` names, as `api.ts` hands them on (Rust sends them in lower case). */
 export type DictationStateName = "Idle" | "Recording" | "Transcribing" | "Pasted" | "Error" | "Paused";

@@ -5,7 +5,7 @@
   import { api, type EvalCase } from "$lib/api";
   import { secs } from "$lib/board";
 
-  const TOTAL = 13;
+  const TOTAL = 17; // cleanup.rs: 13 EVAL_CASES + 4 CONTINUATION_CASES
 
   let text = $state("");
   let saved = $state("");
@@ -123,7 +123,7 @@
             {#each cases as c, i (i)}
               <li class="row" class:fb={c.fallback}>
                 <span class="n num">{String(i + 1).padStart(2, "0")}</span>
-                <span class="in">{c.input}</span>
+                <span class="in">{#if c.previous}<span class="prev">after “{c.previous}”</span>{/if}{c.input}</span>
                 <span class="out">
                   {#if c.fallback}<span class="tag">RAW · {c.fallback}</span>{/if}
                   {c.output || "(nothing: filler only)"}
@@ -352,6 +352,14 @@
   }
   .in {
     color: var(--muted);
+  }
+  .prev {
+    display: block;
+    margin-bottom: 4px;
+    font: 600 10px/1.4 var(--mono);
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    opacity: 0.8;
   }
   .out {
     white-space: pre-wrap;

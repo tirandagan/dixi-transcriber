@@ -348,6 +348,7 @@ pub fn entry_from_outcome(o: &Outcome, cleanup: bool) -> HistoryEntry {
         clean_ms: o.clean_ms,
         acknowledged: o.changes.is_empty(),
         changes: o.changes.clone(),
+        continued: o.continues,
         ..Default::default()
     }
 }
@@ -402,7 +403,8 @@ trait World {
     fn models_loading(&self) -> bool;
     fn engine_busy_for(&self) -> Option<Duration>;
     fn restart_engine(&mut self) -> Result<(), String>;
-    fn paste(&mut self, text: &str, paste: bool) -> Result<(), String>;
+    /// `continues`: joined to the previous paste (`paste::paste_dictation`).
+    fn paste(&mut self, text: &str, paste: bool, continues: bool) -> Result<(), String>;
     fn record(&mut self, entry: HistoryEntry);
 }
 
@@ -471,8 +473,8 @@ impl World for AppWorld {
     fn restart_engine(&mut self) -> Result<(), String> {
         self.shared().engine.restart()
     }
-    fn paste(&mut self, text: &str, paste: bool) -> Result<(), String> {
-        crate::paste::paste_text(text, paste)
+    fn paste(&mut self, text: &str, paste: bool, continues: bool) -> Result<(), String> {
+        crate::paste::paste_dictation(text, paste, continues).map(|_| ())
     }
     fn record(&mut self, entry: HistoryEntry) {
         record_history(&self.app, entry);
@@ -514,6 +516,7 @@ impl Pending {
             asr_ms: h.asr_ms,
             clean_ms: now.saturating_duration_since(*at).as_millis() as u32,
             changes: h.changes.clone(),
+            continues: h.continues,
         })
     }
 }
@@ -796,7 +799,7 @@ impl Core {
             return self.note(reason);
         }
         let from = Instant::now();
-        let pasted = w.paste(&outcome.text, p.paste);
+        let pasted = w.paste(&outcome.text, p.paste, outcome.continues);
         self.own_keys = Some((from, Instant::now() + OWN_KEYS_SLACK));
         w.record(entry_from_outcome(&outcome, p.cleanup));
         match pasted {
@@ -884,6 +887,7 @@ mod tests {
         recording: bool,
         submitted: Vec<(u64, Job)>,
         pasted: Vec<String>,
+        joins: Vec<bool>,
         history: Vec<HistoryEntry>,
         shown: Vec<(String, Option<String>)>,
         reasons: Vec<Option<&'static str>>,
@@ -947,8 +951,9 @@ mod tests {
             self.busy = None;
             Ok(())
         }
-        fn paste(&mut self, text: &str, _paste: bool) -> Result<(), String> {
+        fn paste(&mut self, text: &str, _paste: bool, continues: bool) -> Result<(), String> {
             self.pasted.push(text.to_string());
+            self.joins.push(continues);
             self.paste_err.clone().map_or(Ok(()), Err)
         }
         fn record(&mut self, entry: HistoryEntry) {
@@ -976,7 +981,7 @@ mod tests {
     }
 
     fn heard(c: &mut Core, w: &mut Fake, seq: u64, text: &str, now: Instant) {
-        let h = Heard { raw: text.into(), text: text.into(), asr_ms: 70, budget_ms: 2500, changes: vec![] };
+        let h = Heard { raw: text.into(), text: text.into(), asr_ms: 70, budget_ms: 2500, changes: vec![], continues: false };
         c.handle(w, Msg::Engine(seq, DictationReply::Heard(h)), now);
     }
 
@@ -1018,6 +1023,26 @@ mod tests {
         assert_eq!(w.pasted, vec!["first", "second"]);
         assert_eq!(w.history.len(), 2);
         assert_eq!(last_shown(&w).0, "pasted");
+    }
+
+    #[test]
+    fn a_continuation_is_pasted_joined_and_marked_in_history() {
+        let (mut c, mut w) = (Core::default(), Fake::default());
+        let t0 = Instant::now();
+        hold(&mut c, &mut w, t0, ms(1000));
+        done(&mut c, &mut w, 0, "First part.", t0 + ms(1200));
+        hold(&mut c, &mut w, t0 + ms(3000), ms(1000));
+        let o = Outcome { raw: "and more".into(), text: "and more".into(), continues: true, ..Default::default() };
+        c.handle(&mut w, Msg::Engine(1, DictationReply::Done(Ok(o))), t0 + ms(4200));
+        assert_eq!(w.joins, vec![false, true]);
+        assert!(!w.history[0].continued && w.history[1].continued);
+        // cleanup too slow: the heard text still continues
+        hold(&mut c, &mut w, t0 + ms(6000), ms(1000));
+        let h = Heard { raw: "then x".into(), text: "then x".into(), asr_ms: 70, budget_ms: 2500, changes: vec![], continues: true };
+        c.handle(&mut w, Msg::Engine(2, DictationReply::Heard(h)), t0 + ms(7100));
+        c.tick(&mut w, t0 + ms(7100) + ms(2500) + CLEAN_GRACE);
+        assert_eq!(w.joins, vec![false, true, true]);
+        assert!(w.history[2].continued);
     }
 
     #[test]
