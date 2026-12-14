@@ -13,7 +13,7 @@ use similar::{capture_diff_slices, Algorithm, DiffOp};
 use crate::asr::Asr;
 pub use crate::audio::Job;
 use std::collections::HashSet;
-use crate::cleanup::{apply_corrections, apply_soundalikes, build_system_prompt, dictionary_names, learn_pairs, learn_terms, soundex, undo_overreach, EvalCase, CONTINUATION_CASES, EVAL_CASES};
+use crate::cleanup::{apply_corrections, apply_soundalikes, build_system_prompt, dictionary_names, learn_pairs, learn_terms, soundalike_of, soundex, undo_overreach, EvalCase, CONTINUATION_CASES, EVAL_CASES};
 use crate::llm::{CtxPolicy, Llm};
 use crate::models::{model_path, model_status, ModelKind, ModelStatus};
 use crate::settings::{Gpu, Memory, Settings, Style, LIGHT_IDLE};
@@ -1155,17 +1155,8 @@ fn attribute(from: &str, to: &str, raw: &str, corrections: &[(String, String)], 
     }
     let (f, t) = (bare(from), bare(to));
     let single = !f.is_empty() && !t.is_empty() && !f.contains(char::is_whitespace) && !t.contains(char::is_whitespace);
-    if single {
-        let mut cs = f.chars();
-        let proper = cs.next().is_some_and(char::is_uppercase) && cs.all(char::is_lowercase) && f.chars().count() >= 3;
-        let names = dictionary_names(dictionary);
-        if proper && !is_common(&f.to_lowercase()) && !names.iter().any(|n| n.eq_ignore_ascii_case(f)) {
-            let code = soundex(f);
-            let alike: Vec<&String> = names.iter().filter(|n| soundex(n) == code).collect();
-            if alike.len() == 1 && alike[0].as_str() == t {
-                return (ChangeSource::SoundAlike, Some(t.to_string()));
-            }
-        }
+    if single && soundalike_of(f, &dictionary_names(dictionary), is_common).is_some_and(|n| n == t) {
+        return (ChangeSource::SoundAlike, Some(t.to_string()));
     }
     let codes = |s: &str| -> Vec<String> { s.split_whitespace().map(soundex).filter(|c| !c.is_empty()).collect() };
     let heard_codes = codes(from);

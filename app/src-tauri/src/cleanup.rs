@@ -294,31 +294,45 @@ pub fn dictionary_names(dictionary: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Rewrites a capitalized word that sounds like exactly one dictionary name, is not itself in the
-/// dictionary and is not a common word (`is_common`, the system word list), to that name. This is
-/// what makes "All roads lead to Tehran" come out as Tiran for a speaker named Tiran without a
-/// correction pair for every spelling the speech model invents; a real word such as Train or
-/// Tyrone is left alone and needs an explicit pair.
+/// Endings stripped to find the word a heard form comes from: the system word list has few
+/// plurals or inflections ("dozens", "jugs", "renders" are missing while their stems are there).
+const ENDINGS: [&str; 7] = ["s", "es", "ed", "d", "ing", "er", "ers"];
+
+/// `lower` is a common word, or a plural or inflection of one.
+fn common_form(lower: &str, is_common: &dyn Fn(&str) -> bool) -> bool {
+    is_common(lower)
+        || ENDINGS.iter().any(|e| lower.strip_suffix(e).is_some_and(|stem| stem.chars().count() >= 3 && is_common(stem)))
+}
+
+/// The dictionary name the sound-alike pass writes for the word `w`: a capitalized word (3+
+/// letters) that sounds like exactly one name, is not a name or a form of one ("Renders" for a
+/// name Render) and is not a common word or a form of one (`is_common`, the system word list).
+pub fn soundalike_of<'n>(w: &str, names: &'n [String], is_common: &dyn Fn(&str) -> bool) -> Option<&'n String> {
+    let mut cs = w.chars();
+    let proper = cs.next().is_some_and(char::is_uppercase) && cs.all(char::is_lowercase) && w.chars().count() >= 3;
+    let lower = w.to_lowercase();
+    if !proper || names.iter().any(|n| lower.starts_with(&n.to_lowercase())) || common_form(&lower, is_common) {
+        return None;
+    }
+    let code = soundex(w);
+    let mut hits = names.iter().filter(|n| soundex(n) == code);
+    match (hits.next(), hits.next()) {
+        (Some(n), None) => Some(n),
+        _ => None,
+    }
+}
+
+/// Rewrites each word `soundalike_of` names to that name. This is what makes "All roads lead to
+/// Tehran" come out as Tiran for a speaker named Tiran without a correction pair for every
+/// spelling the speech model invents; a real word such as Train or Tyrone is left alone and needs
+/// an explicit pair.
 pub fn apply_soundalikes(text: &str, names: &[String], is_common: &dyn Fn(&str) -> bool) -> String {
     if names.is_empty() {
         return text.to_string();
     }
-    let codes: Vec<(String, &String)> = names.iter().map(|n| (soundex(n), n)).collect();
-    WORDS.replace_all(text, |m: &regex::Captures| {
-        let w = &m[0];
-        let mut cs = w.chars();
-        let proper = cs.next().is_some_and(char::is_uppercase) && cs.all(char::is_lowercase) && w.chars().count() >= 3;
-        if !proper || names.iter().any(|n| n.eq_ignore_ascii_case(w)) || is_common(&w.to_lowercase()) {
-            return w.to_string();
-        }
-        let code = soundex(w);
-        let mut hits = codes.iter().filter(|(c, _)| *c == code).map(|(_, n)| n);
-        match (hits.next(), hits.next()) {
-            (Some(n), None) => (*n).clone(),
-            _ => w.to_string(),
-        }
-    })
-    .into_owned()
+    WORDS
+        .replace_all(text, |m: &regex::Captures| soundalike_of(&m[0], names, is_common).map_or_else(|| m[0].to_string(), String::clone))
+        .into_owned()
 }
 
 /// The model is told about the correction pairs and sometimes stretches one: told "Tyrone the Gun"
@@ -486,6 +500,12 @@ mod tests {
         assert_eq!(apply_soundalikes("My name is Turan, said Jackie.", &names, &common), "My name is Tiran, said Jacqui.");
         // A real word, a dictionary word, a lowercase word and a shouted word are left alone.
         assert_eq!(apply_soundalikes("Train to Tyrone with Tiran; turan TURAN", &names, &common), "Train to Tyrone with Tiran; turan TURAN");
+        // A form of a name, or a plural the word list lacks, is not a mishearing (history: a
+        // sentence starting "Renders" came out as the dictionary's "Render").
+        let names = dictionary_names(&["Render".into(), "Stripe".into(), "Jacqui".into()]);
+        let common = |w: &str| ["render", "stripe", "jug", "turn"].contains(&w);
+        assert_eq!(apply_soundalikes("Renders are slow. Stripes too. Jugs, Turning.", &names, &common), "Renders are slow. Stripes too. Jugs, Turning.");
+        assert_eq!(apply_soundalikes("Ask Jackie.", &names, &common), "Ask Jacqui.");
         // Two names with one code: ambiguous, left alone.
         let two = vec!["Tiran".into(), "Toren".into()];
         assert_eq!(apply_soundalikes("Hi Tehran", &two, &common), "Hi Tehran");
