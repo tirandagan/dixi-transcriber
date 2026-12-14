@@ -23,6 +23,7 @@ jobs:
     outputs:
       release_id: ${{ steps.draft.outputs.id }}
     steps:
+      - uses: actions/checkout@v4
       - name: Create the draft release (or reuse it on a re-run)
         id: draft
         env:
