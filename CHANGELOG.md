@@ -6,6 +6,11 @@ under **Unreleased** until it ships. Plain words, for the people who use the app
 
 ## Unreleased
 
+- About opens in its own small window (no title bar, a big X to close, scrollable), from the tray
+  and from the "?" in the app's header.
+- Board: times show AM and PM; Select… lets you delete chosen dictations, Clear all… empties the
+  history, both with a confirmation on the page.
+
 - Tray: "Last heard" is a flyout with the text wrapped on short lines, Fix a word, Paste again and
   Paste as spoken; the status line is gone, and the top row appears only when the models or a
   permission are missing.
