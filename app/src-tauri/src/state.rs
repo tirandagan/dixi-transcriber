@@ -183,10 +183,14 @@ impl Loop {
 
     fn run(mut self) {
         loop {
-            let state = self.shared().state();
-            let recording = matches!(state, DictationState::Recording { .. });
-            let wait = if recording { LEVEL_EVERY } else { Duration::from_millis(200) };
-            match self.rx.recv_timeout(wait) {
+            let recording = matches!(self.shared().state(), DictationState::Recording { .. });
+            // Wake only for the level meter while recording or a pending Pasted/Error expiry; an
+            // idle app sleeps until the next message.
+            let received = match next_wake(recording, self.expires, Instant::now()) {
+                Some(wait) => self.rx.recv_timeout(wait),
+                None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match received {
                 Ok(msg) => self.handle(msg),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -269,6 +273,8 @@ impl Loop {
 
     fn start(&mut self, at: Instant) -> bool {
         let settings = self.shared().settings();
+        // Light mode: reload the cleanup model while the user speaks (a no-op when it is loaded).
+        self.shared().engine.send(EngineMsg::Prewarm);
         match self.recorder.start() {
             Ok(()) => {
                 if settings.cues {
@@ -343,5 +349,28 @@ impl Loop {
             Ok(o) => self.set(DictationState::Pasted { text: o.text }),
             Err(e) => self.fail(e),
         }
+    }
+}
+
+/// How long the state loop may sleep: the level-meter period while recording, until a
+/// Pasted/Error state expires, or (None) until the next message.
+fn next_wake(recording: bool, expires: Option<Instant>, now: Instant) -> Option<Duration> {
+    if recording {
+        return Some(LEVEL_EVERY);
+    }
+    expires.map(|t| t.saturating_duration_since(now))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_loop_sleeps_until_a_message() {
+        let now = Instant::now();
+        assert_eq!(next_wake(true, None, now), Some(LEVEL_EVERY));
+        assert_eq!(next_wake(false, Some(now + PASTED_FOR), now), Some(PASTED_FOR));
+        assert_eq!(next_wake(false, Some(now), now + ERROR_FOR), Some(Duration::ZERO));
+        assert_eq!(next_wake(false, None, now), None);
     }
 }

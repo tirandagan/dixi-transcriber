@@ -55,6 +55,7 @@ regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 ulid = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+libc = "0.2"       # process footprint and installed RAM (models.rs)
 # end owner: engine
 
 [target.'cfg(target_os = "macos")'.dependencies]

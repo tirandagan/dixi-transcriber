@@ -2,7 +2,7 @@
 //! `EngineMsg` requests one at a time. The shell talks to it only through `EngineHandle`.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -12,9 +12,9 @@ use crate::asr::Asr;
 pub use crate::audio::Job;
 use std::collections::HashSet;
 use crate::cleanup::{apply_corrections, apply_soundalikes, build_system_prompt, dictionary_names, learn_pairs, learn_terms, undo_overreach, EvalCase, EVAL_CASES};
-use crate::llm::{Cleaner, LlmModel};
+use crate::llm::Llm;
 use crate::models::{model_path, model_status, ModelKind, ModelStatus};
-use crate::settings::{Settings, Style};
+use crate::settings::{Memory, Settings, Style, LIGHT_IDLE};
 use crate::store::{HistoryEntry, Store};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -42,8 +42,15 @@ pub enum EngineMsg {
     Eval { reply: oneshot::Sender<Result<Vec<EvalCase>, String>>, progress: Sender<EvalCase> },
     SetLanguage(String),
     SetStyle(Style),
-    /// Addition to the contract: picks up `cleanup`, `language` and `transcript_style` in one go.
+    /// Addition to the contract: picks up `cleanup`, `language`, `transcript_style` and `memory`
+    /// in one go.
     SetSettings(Settings),
+    /// The dictation key went down. In Light mode an unloaded cleanup model starts loading on a
+    /// helper thread, so it is ready by the time the user stops speaking; a dictation that arrives
+    /// first is pasted without cleanup (fallback "cleanup model warming up"), never held back.
+    Prewarm,
+    /// The helper thread's result (internal).
+    Loaded { llm: Result<Llm, String>, rules: u64 },
     /// Free both models (and their Metal buffers) and stop the thread. Call before the process
     /// exits: ggml-metal asserts in its exit-time destructor if a model is still alive.
     Shutdown { reply: oneshot::Sender<()> },
@@ -84,9 +91,10 @@ impl EngineHandle {
 
 pub fn start_engine(data_dir: PathBuf, settings: Settings, status_tx: Sender<EngineEvent>) -> EngineHandle {
     let (tx, rx) = channel::<EngineMsg>();
+    let own = tx.clone();
     std::thread::Builder::new()
         .name("engine".into())
-        .spawn(move || Engine::new(data_dir, settings, status_tx).serve(rx))
+        .spawn(move || Engine::new(data_dir, settings, status_tx, own).serve(rx))
         .expect("spawn engine thread");
     EngineHandle { tx }
 }
@@ -97,10 +105,16 @@ struct Engine {
     status_tx: Sender<EngineEvent>,
     asr: Option<Asr>,
     asr_error: Option<String>,
-    /// Borrows `llm_model`; always dropped first (see `Drop`).
-    cleaner: Option<Cleaner<'static>>,
-    llm_model: Option<Box<LlmModel>>,
+    llm: Option<Llm>,
     llm_error: Option<String>,
+    /// A Light-mode reload in flight on the helper thread, and when it started.
+    loading: Option<Instant>,
+    /// The last dictation, key-down or cleanup; Light mode frees the model `LIGHT_IDLE` after it.
+    last_used: Instant,
+    /// Bumped whenever the prompt prefix is rebuilt, so a model loaded meanwhile catches up.
+    rules: u64,
+    /// For the helper thread's `Loaded` reply.
+    own_tx: Sender<EngineMsg>,
     dictionary: Vec<String>,
     corrections: Vec<(String, String)>,
     /// The system word list, lower-cased, for the sound-alike pass; None where there is none.
@@ -108,16 +122,19 @@ struct Engine {
 }
 
 impl Engine {
-    fn new(data_dir: PathBuf, settings: Settings, status_tx: Sender<EngineEvent>) -> Engine {
+    fn new(data_dir: PathBuf, settings: Settings, status_tx: Sender<EngineEvent>, own_tx: Sender<EngineMsg>) -> Engine {
         let mut e = Engine {
             store: Store::new(data_dir),
             settings,
             status_tx,
             asr: None,
             asr_error: None,
-            cleaner: None,
-            llm_model: None,
+            llm: None,
             llm_error: None,
+            loading: None,
+            last_used: Instant::now(),
+            rules: 0,
+            own_tx,
             dictionary: Vec::new(),
             corrections: Vec::new(),
             common_words: load_common_words(),
@@ -154,15 +171,13 @@ impl Engine {
                 self.emit(EngineEvent::Asr(asr_st));
             }
         }
-        if self.cleaner.is_none() {
+        if self.llm.is_none() {
             if llm_st == ModelStatus::Present {
                 self.emit(EngineEvent::Llm(ModelStatus::Loading));
-                match self.load_cleaner() {
+                match self.load_llm() {
                     Ok(()) => {
-                        if let Some(c) = self.cleaner.as_mut() {
-                            let _ = c.clean("Okay, warm up.");
-                        }
                         self.llm_error = None;
+                        self.last_used = Instant::now();
                         self.emit(EngineEvent::Llm(ModelStatus::Loaded));
                     }
                     Err(err) => {
@@ -176,16 +191,82 @@ impl Engine {
         }
     }
 
-    fn load_cleaner(&mut self) -> Result<(), String> {
+    /// Load the cleanup model on this thread, warmed up.
+    fn load_llm(&mut self) -> Result<(), String> {
         let system = self.system_prompt()?;
-        let model = Box::new(LlmModel::load(&model_path(self.store.data_dir(), ModelKind::Llm))?);
-        // SAFETY: the box gives the weights a stable address, `llm_model` is only replaced or
-        // dropped after `cleaner` (the sole borrower) is dropped, see `Drop for Engine`.
-        let weights: &'static LlmModel = unsafe { &*(model.as_ref() as *const LlmModel) };
-        let cleaner = Cleaner::new(weights, &system, self.corrections.clone())?;
-        self.llm_model = Some(model);
-        self.cleaner = Some(cleaner);
+        let mut llm = Llm::load(&model_path(self.store.data_dir(), ModelKind::Llm), &system, self.corrections.clone())?;
+        llm.warm_up();
+        self.llm = Some(llm);
         Ok(())
+    }
+
+    /// Start loading the cleanup model on a helper thread (Light mode's prewarm). The engine keeps
+    /// serving meanwhile; `Loaded` brings the model back.
+    fn prewarm(&mut self) {
+        if self.llm.is_some() || self.loading.is_some() || !self.settings.cleanup {
+            return;
+        }
+        if model_status(self.store.data_dir()).1 != ModelStatus::Present {
+            return;
+        }
+        let system = match self.system_prompt() {
+            Ok(s) => s,
+            Err(e) => return log::warn!("engine: prewarm skipped: {e}"),
+        };
+        let (path, corrections, rules, tx) = (model_path(self.store.data_dir(), ModelKind::Llm), self.corrections.clone(), self.rules, self.own_tx.clone());
+        self.loading = Some(Instant::now());
+        let spawned = std::thread::Builder::new().name("llm-load".into()).spawn(move || {
+            let llm = Llm::load(&path, &system, corrections).map(|mut l| {
+                l.warm_up();
+                l
+            });
+            let _ = tx.send(EngineMsg::Loaded { llm, rules });
+        });
+        if let Err(e) = spawned {
+            self.loading = None;
+            log::warn!("engine: prewarm thread: {e}");
+        }
+    }
+
+    fn loaded(&mut self, llm: Result<Llm, String>, rules: u64) {
+        let since = self.loading.take();
+        let mut llm = match llm {
+            Ok(l) => l,
+            Err(err) => {
+                self.llm_error = Some(err.clone());
+                return self.emit(EngineEvent::Llm(ModelStatus::Failed(err)));
+            }
+        };
+        if self.llm.is_some() {
+            return; // loaded on this thread meanwhile (an eval); drop the spare
+        }
+        if rules != self.rules {
+            // the rules changed while it loaded
+            if let Err(e) = self.system_prompt().and_then(|system| llm.rebuild(&system, Some(self.corrections.clone()))) {
+                log::warn!("engine: prompt rebuild after load failed: {e}");
+            }
+        }
+        if let Some(t) = since {
+            log::info!("engine: cleanup model ready {} ms after the key went down", t.elapsed().as_millis());
+        }
+        self.llm = Some(llm);
+        self.llm_error = None;
+        self.last_used = Instant::now();
+        self.emit(EngineEvent::Llm(ModelStatus::Loaded));
+    }
+
+    /// Light mode: free the cleanup model (weights, KV cache, Metal buffers). The speech model
+    /// stays, so raw text is always available.
+    fn unload_idle(&mut self) {
+        if self.llm.take().is_some() {
+            log::info!("engine: cleanup model freed after {} min idle", LIGHT_IDLE.as_secs() / 60);
+            self.emit(EngineEvent::Llm(ModelStatus::Present));
+        }
+    }
+
+    /// When the serve loop must wake to free the model; None blocks until the next message.
+    fn wake_at(&self) -> Option<Instant> {
+        unload_at(self.settings.memory, self.llm.is_some(), self.last_used)
     }
 
     /// Re-read the rule files and assemble the system prompt.
@@ -198,7 +279,8 @@ impl Engine {
 
     fn rebuild(&mut self) -> Result<(), String> {
         let system = self.system_prompt()?;
-        if let Some(c) = self.cleaner.as_mut() {
+        self.rules += 1;
+        if let Some(c) = self.llm.as_mut() {
             c.rebuild(&system, Some(self.corrections.clone()))?;
         }
         Ok(())
@@ -206,8 +288,32 @@ impl Engine {
 
     fn serve(mut self, rx: Receiver<EngineMsg>) {
         let mut stopped = None;
-        for msg in rx {
+        loop {
+            // No timer at all unless Light mode has a model to free.
+            let msg = match self.wake_at() {
+                Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                    Ok(msg) => msg,
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.unload_idle();
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                },
+                None => match rx.recv() {
+                    Ok(msg) => msg,
+                    Err(_) => break,
+                },
+            };
+            if matches!(msg, EngineMsg::Transcribe { .. } | EngineMsg::CleanText { .. } | EngineMsg::Eval { .. } | EngineMsg::Prewarm) {
+                self.last_used = Instant::now();
+            }
             match msg {
+                EngineMsg::Prewarm => {
+                    if self.settings.memory == Memory::Light {
+                        self.prewarm();
+                    }
+                }
+                EngineMsg::Loaded { llm, rules } => self.loaded(llm, rules),
                 EngineMsg::Transcribe { job, reply } => {
                     let _ = reply.send(self.transcribe(&job));
                 }
@@ -231,6 +337,10 @@ impl Engine {
                     self.settings.cleanup = s.cleanup;
                     self.settings.transcript_style = s.transcript_style;
                     self.set_language(s.language);
+                    self.settings.memory = s.memory;
+                    if s.memory == Memory::Ready {
+                        self.prewarm(); // Ready means loaded: bring it back now
+                    }
                 }
                 EngineMsg::Shutdown { reply } => {
                     stopped = Some(reply);
@@ -285,7 +395,7 @@ impl Engine {
         let fixed = self.fix_names(raw);
         out.text = fixed.clone();
         if !raw_only && self.settings.cleanup {
-            match self.cleaner.as_mut() {
+            match self.llm.as_mut() {
                 Some(c) => match c.clean(&fixed) {
                     Ok(cleaned) => {
                         out.fallback = cleaned.fallback;
@@ -295,7 +405,7 @@ impl Engine {
                     // keep the dictation: paste the (corrected) raw transcript instead
                     Err(e) => out.fallback = Some(format!("error: {e}")),
                 },
-                None => out.fallback = Some("cleanup model not loaded".into()),
+                None => out.fallback = Some(no_model_reason(self.loading.is_some()).into()),
             }
             out.text = self.fix_names(&undo_overreach(&fixed, &out.text, &self.corrections));
         }
@@ -328,7 +438,11 @@ impl Engine {
 
     fn eval(&mut self, progress: &Sender<EvalCase>) -> Result<Vec<EvalCase>, String> {
         self.rebuild()?; // pick up prompt edits made since the last reload
-        let Some(c) = self.cleaner.as_mut() else {
+        if self.llm.is_none() && model_status(self.store.data_dir()).1 == ModelStatus::Present {
+            self.load_llm()?; // freed in Light mode: an eval is worth the wait
+            self.emit(EngineEvent::Llm(ModelStatus::Loaded));
+        }
+        let Some(c) = self.llm.as_mut() else {
             return Err(self.llm_error.clone().map_or("models missing".into(), |e| format!("cleanup model failed to load: {e}")));
         };
         let mut cases = Vec::with_capacity(EVAL_CASES.len());
@@ -345,10 +459,20 @@ impl Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        self.cleaner = None; // the context borrows the weights
-        self.llm_model = None;
+        self.llm = None;
         self.asr = None;
     }
+}
+
+/// When Light mode frees a loaded model: `LIGHT_IDLE` after the last use. Ready never does.
+fn unload_at(memory: Memory, loaded: bool, last_used: Instant) -> Option<Instant> {
+    (memory == Memory::Light && loaded).then(|| last_used + LIGHT_IDLE)
+}
+
+/// The fallback recorded when a dictation is pasted without cleanup because the model is not in
+/// memory: still loading after a key-down (Light mode), or not loaded at all.
+fn no_model_reason(loading: bool) -> &'static str {
+    if loading { "cleanup model warming up" } else { "cleanup model not loaded" }
 }
 
 fn norm_word(w: &str) -> String {
@@ -401,6 +525,53 @@ pub fn diff_changes(raw: &str, text: &str, corrections: &[(String, String)], dic
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_light_mode_frees_the_model_and_only_after_the_idle_time() {
+        let used = Instant::now();
+        assert_eq!(unload_at(Memory::Ready, true, used), None);
+        assert_eq!(unload_at(Memory::Light, false, used), None); // nothing to free: no timer
+        assert_eq!(unload_at(Memory::Light, true, used), Some(used + LIGHT_IDLE));
+    }
+
+    /// Light mode end to end with the real models in ~/voice-dictate/models (read only):
+    /// `cargo test --release -- --ignored light_mode`.
+    #[test]
+    #[ignore]
+    fn light_mode_reload_never_holds_a_dictation_back() {
+        let (status_tx, _status_rx) = channel();
+        let (own_tx, own_rx) = channel();
+        let mut settings = Settings::default();
+        settings.memory = Memory::Light;
+        let mut e = Engine::new(Store::default_dir(), settings, status_tx, own_tx);
+        assert!(e.llm.is_some(), "models missing: {:?}", e.llm_error);
+        e.unload_idle();
+        assert!(e.llm.is_none() && e.wake_at().is_none());
+        e.prewarm();
+        assert!(e.loading.is_some());
+        // a dictation that beats the reload: corrected raw text at once, with the reason
+        let t = Instant::now();
+        let mut out = Outcome::default();
+        e.finish_text("um so this is a test", false, &mut out).unwrap();
+        assert!(t.elapsed().as_millis() < 100, "waited {} ms", t.elapsed().as_millis());
+        assert_eq!(out.fallback.as_deref(), Some("cleanup model warming up"));
+        assert_eq!(out.text, "um so this is a test");
+        // the reload lands and the next dictation is cleaned
+        match own_rx.recv_timeout(std::time::Duration::from_secs(30)) {
+            Ok(EngineMsg::Loaded { llm, rules }) => e.loaded(llm, rules),
+            _ => panic!("no Loaded message"),
+        }
+        assert!(e.llm.is_some() && e.wake_at().is_some());
+        let mut out = Outcome::default();
+        e.finish_text("um so this is a test", false, &mut out).unwrap();
+        assert_eq!(out.fallback, None);
+    }
+
+    #[test]
+    fn a_dictation_during_the_reload_says_why_it_was_not_cleaned() {
+        assert_eq!(no_model_reason(true), "cleanup model warming up");
+        assert_eq!(no_model_reason(false), "cleanup model not loaded");
+    }
 
     #[test]
     fn changes_are_classified() {

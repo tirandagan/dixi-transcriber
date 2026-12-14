@@ -146,6 +146,10 @@
               <Switch label="Floating pill" bind:checked={s.pill} onchange={() => save("Pill")} />
             </div>
             <div class="row">
+              <div><p class="name">Memory</p><p class="why">Keep ready holds the 2.5 GB cleanup model in memory so every dictation is cleaned at once; Light frees it after 10 idle minutes and reloads it while you speak, so the first dictation after a break may paste uncleaned.</p></div>
+              <Segmented label="Memory" bind:value={s.memory} options={[["Ready", "Keep ready"], ["Light", "Light"]]} onchange={() => save("Memory")} />
+            </div>
+            <div class="row">
               <div><p class="name">Start at login</p><p class="why">Lives in the menu bar, ready when you are.</p></div>
               <Switch label="Start at login" bind:checked={s.autostart} onchange={() => save("Start at login")} />
             </div>
