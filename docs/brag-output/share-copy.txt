@@ -1,0 +1,5 @@
+Hold fn to dictate into Claude Code with Dixi. It cleans up your words and pastes them at the cursor, all offline and free.
+
+https://github.com/tirandagan/dixi-transcriber
+
+Music by Sascha Ende, ende.app (CC BY 4.0), excerpted and mixed.

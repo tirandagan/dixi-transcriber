@@ -2,7 +2,7 @@
 //! tray shows a text title (🎙 / 🔴 / ⏳), elsewhere one of three icons.
 
 use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{AppHandle, Manager, Wry};
 
@@ -128,42 +128,53 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let needs_models = [&asr, &llm].iter().any(|s| matches!(s, ModelStatus::Missing | ModelStatus::Failed(_)));
     let needs_ax = crate::permissions::check().accessibility == PermState::Denied;
 
+    // Reads top to bottom the way the day goes: what is going on, what was just said, what to do
+    // about it, then how it behaves, then where to go. Settings that are rarely touched sit in
+    // submenus so the top level stays short.
     let menu = Menu::new(app)?;
     menu.append(&MenuItem::with_id(app, "status", status_line(app), false, None::<&str>)?)?;
+    if needs_models {
+        menu.append(&MenuItem::with_id(app, "download", "Download the models…", true, None::<&str>)?)?;
+    }
+    if needs_ax {
+        menu.append(&MenuItem::with_id(app, "grant_ax", "Allow Accessibility…", true, None::<&str>)?)?;
+    }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
+
     let last_label = match &last {
         Some(e) => last_line(&e.text, e.changes.len()),
-        None => "No dictation yet".to_string(),
+        None => "Nothing dictated yet".to_string(),
     };
     // Enabled only when the spoken version differs from what was pasted (reads corrections.txt,
     // a few lines, so names stay fixed in what it would paste).
     let corrections = shared.store.get_corrections().unwrap_or_default();
     let can_paste_spoken = last.as_ref().is_some_and(|e| crate::commands::spoken_text(e, &corrections).is_some());
     menu.append(&MenuItem::with_id(app, "last", last_label, false, None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "correct", "Correct last dictation…", last.is_some(), None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "paste_again", "Paste again", last.is_some(), None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "paste_spoken", "Paste as spoken (no cleanup)", can_paste_spoken, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "correct", "Fix a word in it…", last.is_some(), None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "paste_again", "Paste it again", last.is_some(), None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "paste_spoken", "Paste it as spoken", can_paste_spoken, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&CheckMenuItem::with_id(app, "cleanup", "Clean up with AI", true, settings.cleanup, None::<&str>)?)?;
-    menu.append(&CheckMenuItem::with_id(app, "mode_hold", "Hold to talk", true, settings.mode == Mode::Hold, None::<&str>)?)?;
-    menu.append(&CheckMenuItem::with_id(app, "mode_toggle", "Tap to toggle", true, settings.mode == Mode::Toggle, None::<&str>)?)?;
+
     let paused = state == DictationState::Paused;
-    let pause_label = if paused { "Resume dictation" } else { "Pause dictation" };
+    let pause_label = if paused { "Resume listening for the key" } else { "Pause listening for the key" };
     menu.append(&MenuItem::with_id(app, "pause", pause_label, true, None::<&str>)?)?;
+    let hold = CheckMenuItem::with_id(app, "mode_hold", "Hold the key to talk", true, settings.mode == Mode::Hold, None::<&str>)?;
+    let toggle = CheckMenuItem::with_id(app, "mode_toggle", "Tap the key to start and stop", true, settings.mode == Mode::Toggle, None::<&str>)?;
+    let cleanup = CheckMenuItem::with_id(app, "cleanup", "Clean up the text", true, settings.cleanup, None::<&str>)?;
+    let quiet = CheckMenuItem::with_id(app, "quiet", "Quiet other audio while I talk", true, settings.quiet_others, None::<&str>)?;
+    let how = Submenu::with_items(app, "How it listens", true, &[&hold, &toggle, &PredefinedMenuItem::separator(app)?, &cleanup, &quiet])?;
+    menu.append(&how)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
+
     menu.append(&MenuItem::with_id(app, "open", "Open Dixi", true, None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "words", "Words & corrections", true, None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "rules", "Rules", true, None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "about", "About Dixi", true, None::<&str>)?)?;
+    let words = MenuItem::with_id(app, "words", "Words and corrections", true, None::<&str>)?;
+    let rules = MenuItem::with_id(app, "rules", "Cleanup rules", true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+    let go = Submenu::with_items(app, "Go to", true, &[&words, &rules, &settings_item])?;
+    menu.append(&go)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
-    if needs_models {
-        menu.append(&MenuItem::with_id(app, "download", "Download models…", true, None::<&str>)?)?;
-    }
-    if needs_ax {
-        menu.append(&MenuItem::with_id(app, "grant_ax", "Grant Accessibility…", true, None::<&str>)?)?;
-    }
-    menu.append(&MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "about", "About Dixi", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", "Quit Dixi", true, None::<&str>)?)?;
     Ok(menu)
 }
 
@@ -191,7 +202,16 @@ fn menu_signature(menu: &Menu<Wry>) -> String {
         match item {
             MenuItemKind::MenuItem(i) => sig.push_str(&format!("m:{}:{}|", i.text().unwrap_or_default(), i.is_enabled().unwrap_or(true))),
             MenuItemKind::Check(i) => sig.push_str(&format!("c:{}:{}|", i.text().unwrap_or_default(), i.is_checked().unwrap_or(false))),
-            MenuItemKind::Submenu(i) => sig.push_str(&format!("s:{}|", i.text().unwrap_or_default())),
+            MenuItemKind::Submenu(i) => {
+                sig.push_str(&format!("s:{}|", i.text().unwrap_or_default()));
+                for sub in i.items().unwrap_or_default() {
+                    match sub {
+                        MenuItemKind::Check(c) => sig.push_str(&format!("c:{}:{}|", c.text().unwrap_or_default(), c.is_checked().unwrap_or(false))),
+                        MenuItemKind::MenuItem(m) => sig.push_str(&format!("m:{}:{}|", m.text().unwrap_or_default(), m.is_enabled().unwrap_or(true))),
+                        _ => sig.push_str("-|"),
+                    }
+                }
+            }
             MenuItemKind::Predefined(_) => sig.push_str("-|"),
             MenuItemKind::Icon(i) => sig.push_str(&format!("i:{}|", i.text().unwrap_or_default())),
         }
@@ -240,6 +260,9 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
             if let Err(err) = crate::commands::paste_spoken(app) {
                 log::error!("paste as spoken: {err}");
             }
+        }
+        "quiet" => {
+            crate::commands::update_settings(app, |s| s.quiet_others = !s.quiet_others);
         }
         "cleanup" => {
             crate::commands::update_settings(app, |s| s.cleanup = !s.cleanup);

@@ -6,6 +6,10 @@ under **Unreleased** until it ships. Plain words, for the people who use the app
 
 ## Unreleased
 
+- Tray menu reorganized: status and any action needed at the top; the last dictation with Fix / Paste
+  again / Paste as spoken; one "How it listens" submenu for hold or tap, cleanup and quiet audio; a
+  "Go to" submenu for Words, Rules and Settings; About and Quit at the bottom.
+
 Never miss a press
 - Press the key again while the last dictation is still being transcribed and Dixi starts listening
   at once. Dictations paste in the order you spoke them, and the pill says how many are still in
