@@ -20,6 +20,12 @@ Qwen3-4B-Instruct-2507 (Q4_K_M GGUF) for cleanup, both run through llama.cpp-fam
 Dixi learns names from your corrections, and the cleanup rules are a Markdown file you can edit.
 It is written in Rust with Tauri and released under MIT.
 
+## One minute, start to finish
+
+First run walks you through permissions, the model download and the hotkey; then you add your own
+words and teach it a correction from the Board. Narrated, with sound: unmute the player.
+
+https://github.com/user-attachments/assets/267e9ede-6b8d-4169-b56a-f4fd38179c4a
 
 ## Install
 
@@ -50,7 +56,7 @@ corrections, history and cleanup prompt carry over.
    dictation" or "add X to my dictation dictionary" trigger it directly.
 </details>
 
-## Screens
+## How it works
 
 The Board: every dictation with what was heard, what was pasted and what the cleanup changed.
 
@@ -59,12 +65,6 @@ The Board: every dictation with what was heard, what was pasted and what the cle
 Settings: hotkey, dictation options, the two models and the permissions in one place.
 
 <img src="./docs/screens/settings-1x.png" width="100%" alt="The Dixi Settings page: the fn hotkey with hold or toggle mode, dictation switches for cleanup, transcript style, language, paste, sound cues, floating pill and start at login, and panels for the microphone test, the two loaded models and the granted permissions." />
-
-**Setting it up:** first run walks you through permissions, the model download and the hotkey, then you add your own words and teach it a correction from the Board.
-
-https://github.com/user-attachments/assets/267e9ede-6b8d-4169-b56a-f4fd38179c4a
-
-*The video has narration and sound; unmute the player.*
 
 ## Minimum requirements for decent performance
 
