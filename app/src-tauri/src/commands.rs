@@ -146,13 +146,25 @@ pub fn start_download(app: AppHandle) {
         if let Err(e) = &result {
             log::error!("model download: {e}");
         }
-        *shared.models.lock().unwrap() = crate::models::model_status(&shared.data_dir);
+        // A failed download names its error on each model still missing, so Settings, onboarding
+        // and the tray say why instead of offering the same button again in silence.
+        *shared.models.lock().unwrap() = after_download(crate::models::model_status(&shared.data_dir), result.as_ref().err());
         // Have the engine pick up the new files.
         let (reply, answer) = oneshot::channel();
         shared.engine.send(EngineMsg::Reload { reply });
         let _ = answer.recv();
         emit_status(&app);
     });
+}
+
+/// The model statuses after a download: a model still missing after a failed one is `Failed`
+/// with the download's error.
+fn after_download(found: (ModelStatus, ModelStatus), err: Option<&String>) -> (ModelStatus, ModelStatus) {
+    let mark = |s: ModelStatus| match (s, err) {
+        (ModelStatus::Missing, Some(e)) => ModelStatus::Failed(format!("download stopped: {e}")),
+        (s, _) => s,
+    };
+    (mark(found.0), mark(found.1))
 }
 
 async fn engine_call<T>(shared: &SharedState, make: impl FnOnce(oneshot::Sender<Result<T, String>>) -> EngineMsg) -> Result<T, String> {
@@ -479,6 +491,18 @@ mod tests {
 
     fn entry(raw: &str, text: &str, mode: &str, fallback: Option<&str>) -> HistoryEntry {
         HistoryEntry { raw: raw.into(), text: text.into(), mode: mode.into(), fallback: fallback.map(str::to_string), ..Default::default() }
+    }
+
+    #[test]
+    fn a_failed_download_names_its_error_on_the_missing_models() {
+        use ModelStatus::*;
+        let err = "connection reset".to_string();
+        assert_eq!(
+            after_download((Present, Missing), Some(&err)),
+            (Present, Failed("download stopped: connection reset".into()))
+        );
+        assert_eq!(after_download((Present, Missing), None), (Present, Missing));
+        assert_eq!(after_download((Present, Present), Some(&err)), (Present, Present));
     }
 
     #[test]
