@@ -191,7 +191,7 @@
                 {:else}
                   <span class="h">{heard(e)}</span>
                 {/if}
-                <span class="p">{#if e.mode !== "learn" && e.changes.length}<span class="ed num">{editsLabel(e.changes.length)}</span>{/if}{pasted(e)}</span>
+                <span class="p">{#if e.continued}<span class="cont" title="Dictated in pieces: continues the dictation before it">↳ continues</span>{/if}{#if e.mode !== "learn" && e.changes.length}<span class="ed num">{editsLabel(e.changes.length)}</span>{/if}{pasted(e)}</span>
                 <span class="k num r">{took(e)}</span>
                 <span class="s"><span class="stamp">{s}</span>{#if !e.acknowledged}<span class="sr-only"> (new, not yet looked at)</span>{/if}</span>
               </button>
@@ -397,6 +397,13 @@
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--hot);
+  }
+  .cont {
+    margin-right: 10px;
+    font: 600 10px/1 var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
   }
   .row.muted .ed {
     color: var(--muted);

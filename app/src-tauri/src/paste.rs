@@ -3,6 +3,10 @@
 //!
 //! One `Clipboard` is kept alive for the process: on Linux the owning process serves paste
 //! requests, so dropping it would empty the clipboard.
+//!
+//! Dictating in pieces: the end of the last paste is remembered, and a dictation that continues it
+//! (`paste_dictation` with `continues`, decided by the engine) is pasted with the separator the
+//! join needs, so "...for Mac." and "And then..." land as "...for Mac. And then...".
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -11,6 +15,10 @@ use arboard::Clipboard;
 use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 
 static CLIPBOARD: Mutex<Option<Clipboard>> = Mutex::new(None);
+
+/// The end of the last text sent with Cmd/Ctrl+V (`TAIL_CHARS` at most); `None` until then.
+static LAST: Mutex<Option<String>> = Mutex::new(None);
+const TAIL_CHARS: usize = 400;
 
 /// Wait after the hotkey release so the modifier state has settled before we press Cmd+V.
 const SETTLE: Duration = Duration::from_millis(60);
@@ -35,9 +43,52 @@ pub fn paste_text(text: &str, paste: bool) -> Result<(), String> {
     std::thread::sleep(SETTLE);
     #[cfg(target_os = "linux")]
     if std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland") {
-        return paste_wayland();
+        return paste_wayland().inspect(|()| remember(text));
     }
-    send_paste_chord()
+    send_paste_chord().inspect(|()| remember(text))
+}
+
+/// A dictation: when it `continues` the previous one and that was pasted, the separator the join
+/// needs goes in front of it (and stays on the clipboard with it). Returns the text pasted.
+pub fn paste_dictation(text: &str, paste: bool, continues: bool) -> Result<String, String> {
+    let sep = match (paste && continues, LAST.lock()) {
+        (true, Ok(last)) => last.as_deref().map_or("", |prev| separator(prev, text)),
+        _ => "",
+    };
+    let joined = format!("{sep}{text}");
+    paste_text(&joined, paste).map(|()| joined)
+}
+
+fn remember(text: &str) {
+    if let Ok(mut last) = LAST.lock() {
+        let start = text.char_indices().rev().nth(TAIL_CHARS - 1).map_or(0, |(i, _)| i);
+        *last = Some(text[start..].to_string());
+    }
+}
+
+/// What goes between the previous paste and the next one: nothing after a line break, a space,
+/// an open bracket or quote, a dash or a slash, or before punctuation; a line break between two
+/// list items (or a list item after a colon); otherwise one space (after a sentence end as after a word).
+pub fn separator(prev: &str, next: &str) -> &'static str {
+    let (Some(p), Some(n)) = (prev.chars().next_back(), next.chars().next()) else { return "" };
+    if p.is_whitespace() || n.is_whitespace() || "([{\"'“‘-–—/".contains(p) || ",.;:!?)]}”’…".contains(n) {
+        return "";
+    }
+    let last_line = prev.rsplit('\n').next().unwrap_or(prev);
+    if (is_list_item(last_line) || p == ':') && is_list_item(next) {
+        return "\n";
+    }
+    " "
+}
+
+/// "- x", "* x", "• x", "3. x", "3) x".
+fn is_list_item(line: &str) -> bool {
+    let line = line.trim_start();
+    if ["- ", "* ", "• "].iter().any(|m| line.starts_with(m)) {
+        return true;
+    }
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    digits > 0 && (line[digits..].starts_with(". ") || line[digits..].starts_with(") "))
 }
 
 fn send_paste_chord() -> Result<(), String> {
@@ -74,4 +125,41 @@ fn paste_wayland() -> Result<(), String> {
         return Ok(());
     }
     Err("wayland: paste not available".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn joins_after_a_sentence_and_a_word() {
+        // history #33-34: "...for Mac.And give sample prompts"
+        assert_eq!(separator("troubleshooting for Mac.", "And then give"), " ");
+        assert_eq!(separator("first fix the build", "and then the tests"), " ");
+        assert_eq!(separator("Done!", "Next"), " ");
+    }
+
+    #[test]
+    fn nothing_where_a_space_would_be_wrong() {
+        for prev in ["see (", "a dash -", "an em dash —", "and/", "he said \"", "ends with a space ", "line\n"] {
+            assert_eq!(separator(prev, "word"), "", "{prev:?}");
+        }
+        for next in [", then", ". Done", "?", ") after", " leading space", "\nnew line"] {
+            assert_eq!(separator("word", next), "", "{next:?}");
+        }
+        assert_eq!(separator("", "word"), "");
+        assert_eq!(separator("word", ""), "");
+    }
+
+    #[test]
+    fn list_items_go_on_their_own_line() {
+        assert_eq!(separator("Two changes:\n1. Rename it.\n2. Add a type.", "3. Update the tests."), "\n");
+        assert_eq!(separator("- milk\n- eggs", "- bread"), "\n");
+        assert_eq!(separator("Two changes:", "1. Rename it."), "\n");
+        // a list item after prose, or prose after a list, is a plain join
+        assert_eq!(separator("Two changes", "1. Rename it."), " ");
+        assert_eq!(separator("1. Rename it.", "And that is all."), " ");
+        assert!(!is_list_item("2026 was a year"));
+        assert!(is_list_item("10) ten"));
+    }
 }

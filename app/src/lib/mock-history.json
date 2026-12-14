@@ -336,13 +336,14 @@
   "id": "01JFXAQ4HYBR5JZCS6K0DT7M0V",
   "ts": "2026-12-13T20:43:42",
   "raw": "and give sample prompts that you can give the skill.",
-  "text": "Give sample prompts that you can give the skill.",
+  "text": "And give sample prompts that you can give the skill.",
   "mode": "clean",
   "fallback": null,
   "asr_ms": 160,
-  "clean_ms": 190,
+  "clean_ms": 205,
   "acknowledged": true,
-  "changes": []
+  "changes": [],
+  "continued": true
  },
  {
   "id": "01JF4HYBR5JZCS6K0DT7M1EV0W",

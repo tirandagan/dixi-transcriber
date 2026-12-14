@@ -105,7 +105,13 @@ pub struct Settings {
     /// Detected from the installed RAM when the file has no value (first run, or a file written
     /// before this setting), then kept.
     pub memory: Memory,
+    /// Dictating in pieces: a dictation started within this many seconds of the last pasted one
+    /// continues it (joined with the right separator, cleaned with its end as context). 0 = off.
+    pub join_seconds: u32,
 }
+
+/// Default for `join_seconds`.
+pub const JOIN_SECONDS: u32 = 20;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -122,6 +128,7 @@ impl Default for Settings {
             autostart: true,
             onboarded: false,
             memory: Memory::for_ram(crate::models::total_ram()),
+            join_seconds: JOIN_SECONDS,
         }
     }
 }
@@ -178,6 +185,21 @@ mod tests {
         chord.hotkey = Hotkey { key: "key_b".into(), modifiers: vec!["shift".into(), "meta".into()] };
         save(&dir, &chord).unwrap();
         assert_eq!(load(&dir).hotkey, chord.hotkey);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn join_window_defaults_and_round_trips() {
+        let dir = std::env::temp_dir().join(format!("vd-settings-join-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // a file from before the setting joins at the default
+        std::fs::write(dir.join("settings.toml"), "cues = true\n").unwrap();
+        assert_eq!(load(&dir).join_seconds, JOIN_SECONDS);
+        std::fs::write(dir.join("settings.toml"), "join_seconds = 0\n").unwrap();
+        assert_eq!(load(&dir).join_seconds, 0);
+        let s = Settings { join_seconds: 45, ..Settings::default() };
+        save(&dir, &s).unwrap();
+        assert_eq!(load(&dir).join_seconds, 45);
         std::fs::remove_dir_all(&dir).ok();
     }
 

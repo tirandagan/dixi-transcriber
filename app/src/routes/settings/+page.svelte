@@ -134,6 +134,15 @@
               />
             </div>
             <div class="row">
+              <div><p class="name">Dictate in pieces</p><p class="why">A dictation started soon after the last one carries it on: it is pasted with the right space or line break, and the cleanup keeps its "and" or "or" and its list numbers.</p></div>
+              <Segmented
+                label="Dictate in pieces"
+                value={String(s.join_seconds)}
+                options={[["0", "Off"], ["10", "10 s"], ["20", "20 s"], ["60", "1 min"]]}
+                onchange={(v) => { s!.join_seconds = Number(v); save("Joining"); }}
+              />
+            </div>
+            <div class="row">
               <div><p class="name">Sound cues</p><p class="why">A short tone when recording starts and stops.</p></div>
               <Switch label="Sound cues" bind:checked={s.cues} onchange={() => save("Cues")} />
             </div>

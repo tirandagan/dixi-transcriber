@@ -72,7 +72,8 @@ pub fn apply_settings(app: &AppHandle, new: Settings) -> Result<Settings, String
             h.set_key(new.hotkey.clone());
         }
     }
-    if (old.language.as_str(), old.transcript_style, old.cleanup, old.memory) != (new.language.as_str(), new.transcript_style, new.cleanup, new.memory) {
+    let engine_side = |s: &Settings| (s.language.clone(), s.transcript_style, s.cleanup, s.memory, s.paste, s.join_seconds);
+    if engine_side(&old) != engine_side(&new) {
         shared.engine.send(EngineMsg::SetSettings(new.clone()));
     }
     if old.autostart != new.autostart || old.onboarded != new.onboarded {

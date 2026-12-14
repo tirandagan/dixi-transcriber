@@ -13,7 +13,7 @@ use similar::{capture_diff_slices, Algorithm, DiffOp};
 use crate::asr::Asr;
 pub use crate::audio::Job;
 use std::collections::HashSet;
-use crate::cleanup::{apply_corrections, apply_soundalikes, build_system_prompt, dictionary_names, learn_pairs, learn_terms, soundex, undo_overreach, EvalCase, EVAL_CASES};
+use crate::cleanup::{apply_corrections, apply_soundalikes, build_system_prompt, dictionary_names, learn_pairs, learn_terms, soundex, undo_overreach, EvalCase, CONTINUATION_CASES, EVAL_CASES};
 use crate::llm::Llm;
 use crate::models::{model_path, model_status, ModelKind, ModelStatus};
 use crate::settings::{Memory, Settings, Style, LIGHT_IDLE};
@@ -50,7 +50,18 @@ pub enum RuleEdit {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
-pub struct Outcome { pub raw: String, pub text: String, pub fallback: Option<String>, pub asr_ms: u32, pub clean_ms: u32, pub changes: Vec<Change> }
+pub struct Outcome {
+    pub raw: String,
+    pub text: String,
+    pub fallback: Option<String>,
+    pub asr_ms: u32,
+    pub clean_ms: u32,
+    pub changes: Vec<Change>,
+    /// Dictated within the join window of the last pasted dictation: cleaned with its end as
+    /// context and pasted joined to it (`paste::paste_dictation`).
+    #[serde(default)]
+    pub continues: bool,
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct LearnResult { pub corrections: Vec<String>, pub terms: Vec<String> }
@@ -66,6 +77,8 @@ pub struct Heard {
     /// How long cleanup is allowed for this dictation (see `clean_budget`).
     pub budget_ms: u32,
     pub changes: Vec<Change>,
+    /// See `Outcome::continues`.
+    pub continues: bool,
 }
 
 /// The two answers to `EngineMsg::Dictate`, in this order: `Heard` (skipped when nothing was
@@ -314,6 +327,8 @@ struct Engine {
     /// Recent cleanup times (ms), for `clean_budget`.
     recent_cleans: VecDeque<u32>,
     busy: Busy,
+    /// The last dictation's text and when it was done, for the next one to continue.
+    said: Option<(Instant, String)>,
 }
 
 impl Engine {
@@ -335,6 +350,7 @@ impl Engine {
             kept: Vec::new(),
             common_words: load_common_words(),
             recent_cleans: VecDeque::new(),
+            said: None,
             busy,
         };
         e.load_missing();
@@ -526,7 +542,7 @@ impl Engine {
                 EngineMsg::CleanText { text, reply } => {
                     self.set_busy(true);
                     let mut out = Outcome { raw: text.clone(), ..Default::default() };
-                    let _ = reply.send(self.finish_text(&text, false, None, &mut out).map(|()| out));
+                    let _ = reply.send(self.finish_text(&text, false, None, None, &mut out).map(|()| out));
                     self.set_busy(false);
                 }
                 EngineMsg::Learn { pasted, corrected, reply } => {
@@ -549,6 +565,8 @@ impl Engine {
                     self.settings.transcript_style = s.transcript_style;
                     self.set_language(s.language);
                     self.settings.memory = s.memory;
+                    self.settings.paste = s.paste;
+                    self.settings.join_seconds = s.join_seconds;
                     if s.memory == Memory::Ready {
                         self.prewarm(); // Ready means loaded: bring it back now
                     }
@@ -604,24 +622,33 @@ impl Engine {
             return Ok(out);
         }
         let deadline = Instant::now() + self.budget();
-        self.finish_text(&raw, job.raw_only, Some(deadline), &mut out)?;
+        self.finish_text(&raw, job.raw_only, None, Some(deadline), &mut out)?;
         Ok(out)
     }
 
     fn dictate(&mut self, job: &Job, mut reply: Replier) {
+        // when the recording began (no earlier: a queued job waited after it ended)
+        let started = Instant::now().checked_sub(Duration::from_secs_f32(job.seconds.max(0.0))).unwrap_or_else(Instant::now);
+        let previous = continues_from(self.said.as_ref(), started, self.settings.join_seconds, self.settings.paste).map(str::to_string);
         let (raw, asr_ms) = match self.hear(job) {
             Ok(h) => h,
             Err(e) => return reply.done(Err(e)),
         };
-        let mut out = Outcome { raw: raw.clone(), asr_ms, ..Default::default() };
+        let continues = previous.is_some();
+        let mut out = Outcome { raw: raw.clone(), asr_ms, continues, ..Default::default() };
         if raw.is_empty() {
             return reply.done(Ok(out));
         }
         let budget = self.budget();
         let fixed = self.fix_names(&raw);
         let changes = diff_changes(&raw, &fixed, &self.corrections, &self.dictionary, &|w| self.is_common(w));
-        reply.heard(Heard { raw: raw.clone(), text: fixed, asr_ms, budget_ms: budget.as_millis() as u32, changes });
-        let result = self.finish_text(&raw, job.raw_only, Some(Instant::now() + budget), &mut out).map(|()| out);
+        reply.heard(Heard { raw: raw.clone(), text: fixed, asr_ms, budget_ms: budget.as_millis() as u32, changes, continues });
+        let result = self.finish_text(&raw, job.raw_only, previous.as_deref(), Some(Instant::now() + budget), &mut out).map(|()| out);
+        if let Ok(o) = &result {
+            if !o.text.trim().is_empty() {
+                self.said = Some((Instant::now(), o.text.clone()));
+            }
+        }
         reply.done(result);
     }
 
@@ -642,12 +669,13 @@ impl Engine {
             || self.kept.iter().any(|(from, _)| from.split_whitespace().any(|k| norm_word(k) == w))
     }
 
-    fn finish_text(&mut self, raw: &str, raw_only: bool, deadline: Option<Instant>, out: &mut Outcome) -> Result<(), String> {
+    /// `previous`: the dictation this one continues, given to the model as context.
+    fn finish_text(&mut self, raw: &str, raw_only: bool, previous: Option<&str>, deadline: Option<Instant>, out: &mut Outcome) -> Result<(), String> {
         let fixed = self.fix_names(raw);
         out.text = fixed.clone();
         if !raw_only && self.settings.cleanup {
             match self.llm.as_mut() {
-                Some(c) => match c.clean_by(&fixed, deadline) {
+                Some(c) => match c.clean_after(&fixed, previous, deadline) {
                     Ok(cleaned) => {
                         if cleaned.fallback.is_none() {
                             if self.recent_cleans.len() >= RECENT_CLEANS {
@@ -734,11 +762,18 @@ impl Engine {
         let Some(c) = self.llm.as_mut() else {
             return Err(self.llm_error.clone().map_or("models missing".into(), |e| format!("cleanup model failed to load: {e}")));
         };
-        let mut cases = Vec::with_capacity(EVAL_CASES.len());
-        for input in EVAL_CASES {
+        let mut cases = Vec::with_capacity(EVAL_CASES.len() + CONTINUATION_CASES.len());
+        let all = EVAL_CASES.iter().map(|input| (None, *input)).chain(CONTINUATION_CASES.iter().copied());
+        for (previous, input) in all {
             let t = Instant::now();
-            let cleaned = c.clean(input)?;
-            let case = EvalCase { input: input.to_string(), output: cleaned.text, ms: t.elapsed().as_millis() as u32, fallback: cleaned.fallback };
+            let cleaned = c.clean_after(input, previous, None)?;
+            let case = EvalCase {
+                input: input.to_string(),
+                output: cleaned.text,
+                ms: t.elapsed().as_millis() as u32,
+                fallback: cleaned.fallback,
+                previous: previous.map(str::to_string),
+            };
             let _ = progress.send(case.clone());
             cases.push(case);
         }
@@ -751,6 +786,14 @@ impl Drop for Engine {
         self.llm = None;
         self.asr = None;
     }
+}
+
+/// The text a dictation that began at `started` continues: the last one, when it was done at most
+/// `window_s` seconds before (or after: a dictation queued behind it) and dictations are pasted.
+fn continues_from(said: Option<&(Instant, String)>, started: Instant, window_s: u32, paste: bool) -> Option<&str> {
+    let (at, text) = said?;
+    let gap = started.saturating_duration_since(*at);
+    (paste && window_s > 0 && gap <= Duration::from_secs(window_s as u64)).then_some(text.as_str())
 }
 
 /// When Light mode frees a loaded model: `LIGHT_IDLE` after the last use. Ready never does.
@@ -936,6 +979,23 @@ mod tests {
     }
 
     #[test]
+    fn a_dictation_continues_the_last_one_inside_the_window() {
+        let done = Instant::now();
+        let said = (done, "Write it for Mac.".to_string());
+        let after = |s: u64| done + Duration::from_secs(s);
+        assert_eq!(continues_from(Some(&said), after(5), 20, true), Some("Write it for Mac."));
+        assert_eq!(continues_from(Some(&said), after(20), 20, true), Some("Write it for Mac."));
+        // a fresh thought after the window
+        assert_eq!(continues_from(Some(&said), after(21), 20, true), None);
+        // queued behind the last one: began before it was done
+        assert_eq!(continues_from(Some(&said), done - Duration::from_secs(3), 20, true), Some("Write it for Mac."));
+        // nothing before it, joining off, or clipboard only (nothing was pasted to join to)
+        assert_eq!(continues_from(None, after(1), 20, true), None);
+        assert_eq!(continues_from(Some(&said), after(1), 0, true), None);
+        assert_eq!(continues_from(Some(&said), after(1), 20, false), None);
+    }
+
+    #[test]
     fn budget_is_three_medians_within_bounds() {
         assert_eq!(clean_budget(&[]), Duration::from_millis(2500));
         assert_eq!(clean_budget(&[150, 169, 200]), Duration::from_millis(2500));
@@ -1002,7 +1062,7 @@ mod tests {
         // a dictation that beats the reload: corrected raw text at once, with the reason
         let t = Instant::now();
         let mut out = Outcome::default();
-        e.finish_text("um so this is a test", false, None, &mut out).unwrap();
+        e.finish_text("um so this is a test", false, None, None, &mut out).unwrap();
         assert!(t.elapsed().as_millis() < 100, "waited {} ms", t.elapsed().as_millis());
         assert_eq!(out.fallback.as_deref(), Some("cleanup model warming up"));
         assert_eq!(out.text, "um so this is a test");
@@ -1013,7 +1073,7 @@ mod tests {
         }
         assert!(e.llm.is_some() && e.wake_at().is_some());
         let mut out = Outcome::default();
-        e.finish_text("um so this is a test", false, None, &mut out).unwrap();
+        e.finish_text("um so this is a test", false, None, None, &mut out).unwrap();
         assert_eq!(out.fallback, None);
     }
 
