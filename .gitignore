@@ -11,3 +11,6 @@ app/src-tauri/gen/schemas/
 # design review screenshots
 .impeccable/review/
 BRIEF.md
+
+# Shared ggml/transcribe libraries staged by build.rs for bundling
+app/src-tauri/native/
