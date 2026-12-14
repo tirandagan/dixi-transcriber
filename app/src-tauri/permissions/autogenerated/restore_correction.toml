@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-restore-correction"
+description = "Enables the restore_correction command without any pre-configured scope."
+commands.allow = ["restore_correction"]
+
+[[permission]]
+identifier = "deny-restore-correction"
+description = "Denies the restore_correction command without any pre-configured scope."
+commands.deny = ["restore_correction"]
