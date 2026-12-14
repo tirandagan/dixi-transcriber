@@ -1,8 +1,12 @@
+// Every command in lib.rs's generate_handler! must be listed here and in permissions/app.toml:
+// with an app manifest, Tauri rejects any command the ACL does not allow (tests/acl.rs checks).
 const COMMANDS: &[&str] = &[
     "get_status", "get_settings", "set_settings", "list_history", "acknowledge", "copy_text",
     "paste_again", "teach", "reload_rules", "get_dictionary", "set_dictionary", "get_corrections",
     "set_corrections", "get_prompt", "set_prompt", "run_eval", "download_models", "check_permissions",
     "open_permission_settings", "capture_hotkey", "test_recording", "set_paused", "open_main", "quit",
+    "paste_as_spoken", "reject_change", "remove_correction", "restore_correction", "get_kept", "forget_kept",
+    "get_footprint",
 ];
 
 use std::path::{Path, PathBuf};
