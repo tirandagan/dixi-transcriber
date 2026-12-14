@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
-  import { api, inTauri, hotkeyLabel, sharedWithApps, SHARED_NOTE, modelReady, type Permissions, type Settings, type HistoryEntry } from "$lib/api";
+  import { api, inTauri, hotkeyLabel, sharedWithApps, SHARED_NOTE, modelReady, type Permissions, type Settings, type HistoryEntry, type Reason } from "$lib/api";
+  import { nextStep } from "$lib/pill";
   import { live } from "$lib/app.svelte";
   import { secs } from "$lib/board";
   import Models from "$lib/components/Models.svelte";
@@ -12,6 +13,9 @@
   let s = $state<Settings | null>(null);
   let capturing = $state(false);
   let dictState = $state("Idle");
+  // The last dictation's outcome when it was not a plain paste: a reason, or an error's message.
+  let reason = $state<Reason | null>(null);
+  let failure = $state("");
   let tried = $state<HistoryEntry | null>(null);
   let finishing = $state(false);
 
@@ -34,7 +38,16 @@
   onMount(() => {
     api.get_settings().then((v) => (s = v));
     const subs = [
-      api.onDictationState((e) => (dictState = e.state)),
+      api.onDictationState((e) => {
+        dictState = e.state;
+        if (e.state === "Recording") {
+          reason = null;
+          failure = "";
+        }
+        // Reasons stay up here (the pill's go after 1.5 s) until the next try.
+        if (e.reason) reason = e.reason;
+        if (e.state === "Error" && !e.reason) failure = e.detail ?? "Something went wrong";
+      }),
       api.onHistoryAdded((e) => {
         if (e.mode !== "learn") tried = e;
       }),
@@ -68,7 +81,24 @@
   }
 
   const live_line = $derived(
-    dictState === "Recording" ? "Listening…" : dictState === "Transcribing" ? "Transcribing…" : dictState === "Pasted" || tried ? "Pasted" : `Waiting for ${key}`,
+    dictState === "Recording"
+      ? "Listening…"
+      : dictState === "Transcribing"
+        ? "Transcribing…"
+        : reason
+          ? reason.text
+          : failure
+            ? failure
+            : dictState === "Pasted" || tried
+              ? "Pasted"
+              : dictState === "Paused"
+                ? "Paused"
+                : `Waiting for ${key}`,
+  );
+  const busy = $derived(dictState === "Recording" || dictState === "Transcribing");
+  const next = $derived(reason && !busy ? nextStep(reason, key, s?.mode === "Toggle") : null);
+  const tone = $derived(
+    dictState === "Recording" ? "rec" : dictState === "Transcribing" ? "hot" : reason ? reason.tone : failure ? "hot" : tried ? "" : "off",
   );
 </script>
 
@@ -130,9 +160,19 @@
       </header>
       <section class="proof try" aria-live="polite">
         <p class="state">
-          <span class="dot {dictState === 'Recording' ? 'rec' : dictState === 'Transcribing' ? 'hot' : tried ? '' : 'off'}" aria-hidden="true"></span>
+          <span class="dot {tone}" aria-hidden="true"></span>
           <span class="label">{live_line}</span>
         </p>
+        {#if next}
+          <div class="next" class:hot={reason?.tone === "hot"}>
+            <p>{next.text}</p>
+            {#if next.fix === "permissions"}
+              <button class="btn btn-quiet" onclick={() => (step = 0)}>Go to permissions</button>
+            {/if}
+          </div>
+        {:else if failure && !busy}
+          <div class="next hot"><p>{verb} {key} to try again. If it keeps failing, quit Dixi from the menu bar and open it again.</p></div>
+        {/if}
         {#if tried}
           <dl>
             <div><dt class="label">Heard</dt><dd class="muted">{tried.raw}</dd></div>
@@ -311,6 +351,20 @@
     margin-bottom: 14px;
   }
   .try .state .label {
+    color: var(--text);
+  }
+  .next {
+    display: grid;
+    justify-items: start;
+    gap: 12px;
+    margin-bottom: 14px;
+    padding: 12px 14px;
+    border-radius: var(--radius-s);
+    background: rgba(226, 232, 240, 0.04);
+    color: var(--muted);
+  }
+  .next.hot {
+    background: var(--hot-wash-2);
     color: var(--text);
   }
   .try dl div {

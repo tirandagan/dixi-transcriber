@@ -1,25 +1,36 @@
 //! The floating pill: a small transparent window (`pill`, route `/pill`) shown while recording,
-//! transcribing and for 1.2 s after a paste, at the bottom centre of the monitor with the cursor.
-//! It never takes focus, so the paste lands in the app the user was typing into.
+//! transcribing and for 1.2 s after a paste, and for 1.5 s with a reason when a dictation ends
+//! some other way (too short, nothing heard, cancelled, couldn't paste…), at the bottom centre of
+//! the monitor with the cursor. It never takes focus, so the paste lands in the app the user was
+//! typing into, and ignores the mouse, so the window may be wider than the strip it draws.
 
-use tauri::{AppHandle, Manager, PhysicalPosition};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition};
 
 use crate::state::{DictationState, SharedState};
 
 pub const LABEL: &str = "pill";
-const WIDTH: f64 = 280.0;
+/// The window: wide enough for the strip with a reason (360 px); the strip is 280 px otherwise and
+/// is drawn centred, the rest of the window transparent.
+const WIDTH: f64 = 360.0;
 const HEIGHT: f64 = 44.0;
 /// Gap between the pill and the bottom of the monitor's work area, in logical px.
 const BOTTOM_GAP: f64 = 72.0;
+
+/// The pill is up while recording and transcribing, after a paste, after an error, and while a
+/// reason says why a dictation pasted nothing.
+fn shows(state: &DictationState) -> bool {
+    match state {
+        DictationState::Recording { .. } | DictationState::Transcribing | DictationState::Pasted { .. } | DictationState::Error { .. } => true,
+        DictationState::Idle { reason } => reason.is_some(),
+        DictationState::Paused => false,
+    }
+}
 
 /// Shows or hides the pill for a state.
 pub fn sync(app: &AppHandle, state: &DictationState) {
     let Some(win) = app.get_webview_window(LABEL) else { return };
     let wanted = app.state::<SharedState>().settings().pill
-        && matches!(
-            state,
-            DictationState::Recording { .. } | DictationState::Transcribing | DictationState::Pasted { .. }
-        );
+        && shows(state);
     if wanted {
         // Position only when it appears, so it does not jump between monitors mid-dictation.
         if matches!(state, DictationState::Recording { .. }) || !win.is_visible().unwrap_or(false) {
@@ -94,6 +105,7 @@ fn show_without_focus(win: &tauri::WebviewWindow) {
 /// One-time window setup after the app starts.
 pub fn init(app: &AppHandle) {
     let Some(win) = app.get_webview_window(LABEL) else { return };
+    let _ = win.set_size(LogicalSize::new(WIDTH, HEIGHT));
     let _ = win.set_focusable(false);
     let _ = win.set_ignore_cursor_events(true);
     let _ = win.set_visible_on_all_workspaces(true);
@@ -112,5 +124,25 @@ pub fn init(app: &AppHandle) {
                 ns.setLevel(25); // NSStatusWindowLevel
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::Reason;
+
+    #[test]
+    fn the_pill_shows_every_outcome_and_hides_when_there_is_nothing_to_say() {
+        let s = |reason| DictationState::Idle { reason };
+        assert!(!shows(&DictationState::IDLE));
+        assert!(!shows(&DictationState::Paused));
+        assert!(shows(&s(Some(Reason::TooShort))));
+        assert!(shows(&DictationState::Recording { since: std::time::Instant::now() }));
+        assert!(shows(&DictationState::Transcribing));
+        assert!(shows(&DictationState::Pasted { text: "hi".into(), reason: None }));
+        // Errors used to hide the pill, so a blocked paste went unnoticed.
+        assert!(shows(&DictationState::Error { msg: "Paste failed".into(), reason: Some(Reason::PasteBlocked) }));
+        assert!(shows(&DictationState::Error { msg: "the speech engine stopped answering".into(), reason: None }));
     }
 }
