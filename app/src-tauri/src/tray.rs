@@ -163,20 +163,23 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let paused = state == DictationState::Paused;
     let pause_label = if paused { "Resume listening for the key" } else { "Pause listening for the key" };
     menu.append(&MenuItem::with_id(app, "pause", pause_label, true, None::<&str>)?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(app, "open", "Open Dixi", true, None::<&str>)?)?;
+    // One Settings flyout holds every option and every other window (Tiran, 2026-12-14).
     let hold = CheckMenuItem::with_id(app, "mode_hold", "Hold the key to talk", true, settings.mode == Mode::Hold, None::<&str>)?;
     let toggle = CheckMenuItem::with_id(app, "mode_toggle", "Tap the key to start and stop", true, settings.mode == Mode::Toggle, None::<&str>)?;
     let cleanup = CheckMenuItem::with_id(app, "cleanup", "Clean up the text", true, settings.cleanup, None::<&str>)?;
     let quiet = CheckMenuItem::with_id(app, "quiet", "Quiet other audio while I talk", true, settings.quiet_others, None::<&str>)?;
-    let how = Submenu::with_items(app, "How it listens", true, &[&hold, &toggle, &PredefinedMenuItem::separator(app)?, &cleanup, &quiet])?;
-    menu.append(&how)?;
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-
-    menu.append(&MenuItem::with_id(app, "open", "Open Dixi", true, None::<&str>)?)?;
-    let words = MenuItem::with_id(app, "words", "Words and corrections", true, None::<&str>)?;
-    let rules = MenuItem::with_id(app, "rules", "Cleanup rules", true, None::<&str>)?;
-    let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
-    let go = Submenu::with_items(app, "Go to", true, &[&words, &rules, &settings_item])?;
-    menu.append(&go)?;
+    let words = MenuItem::with_id(app, "words", "Words and corrections…", true, None::<&str>)?;
+    let rules = MenuItem::with_id(app, "rules", "Cleanup rules…", true, None::<&str>)?;
+    let all = MenuItem::with_id(app, "settings", "All settings…", true, None::<&str>)?;
+    let settings_menu = Submenu::with_items(
+        app,
+        "Settings",
+        true,
+        &[&hold, &toggle, &PredefinedMenuItem::separator(app)?, &cleanup, &quiet, &PredefinedMenuItem::separator(app)?, &words, &rules, &all],
+    )?;
+    menu.append(&settings_menu)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(app, "about", "About Dixi", true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "quit", "Quit Dixi", true, None::<&str>)?)?;
