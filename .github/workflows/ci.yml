@@ -105,7 +105,9 @@ jobs:
             if nm -D --defined-only target/release/dixi | grep -w 'ggml_[a-z_0-9]*'; then
               echo "::error::dixi exports ggml symbols"; exit 1
             fi
-            ! ldd target/release/dixi | tee /dev/stderr | grep 'not found'
+            if ldd target/release/dixi | tee /dev/stderr | grep 'not found'; then
+              echo "::error::dixi has unresolved libraries"; exit 1
+            fi
           else
             ls target/release/*.dll
           fi
@@ -121,7 +123,9 @@ jobs:
           deb=$(ls deb/*.deb | head -1)
           mkdir x && dpkg -x "$deb" x
           ls x/usr/lib/Dixi
-          ! ldd x/usr/bin/dixi | tee /dev/stderr | grep 'not found'
+          if ldd x/usr/bin/dixi | tee /dev/stderr | grep 'not found'; then
+            echo "::error::the bundled dixi has unresolved libraries"; exit 1
+          fi
 
   gpu:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

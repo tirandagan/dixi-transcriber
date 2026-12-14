@@ -78,6 +78,9 @@ asset_name() {  # version [variant]
   esac
 }
 
+# True when version $1 is newer than $2 (0.10.0 > 0.9.1).
+version_newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+
 # install.sh remembers which variant it installed, so --update keeps it.
 BUILD_FILE="$DATA/installed-build.txt"
 build_field() { sed -nE "s/^$1=//p" "$BUILD_FILE" 2>/dev/null | head -1; }
@@ -105,9 +108,13 @@ nvidia_max_mib() {
   awk -F', *' '{ v = $NF; gsub(/[^0-9]/, "", v); if (v + 0 > m) m = v + 0 } END { print m + 0 }'
 }
 # stdin: `vulkaninfo --summary`. True when it lists a real GPU (not the llvmpipe software device).
+# The has_* checks read all their input (no grep -q): under install.sh's pipefail, a grep that quits
+# at the first match kills the writer with SIGPIPE and the whole check reads as false.
 vulkan_summary_has_gpu() {
-  grep -qE 'deviceType *= *PHYSICAL_DEVICE_TYPE_(DISCRETE|INTEGRATED)_GPU'
+  grep -E 'deviceType *= *PHYSICAL_DEVICE_TYPE_(DISCRETE|INTEGRATED)_GPU' >/dev/null
 }
+# The shared libraries the loader knows: has_lib 'libvulkan\.so\.1'
+has_lib() { ldconfig -p 2>/dev/null | grep "$1" >/dev/null; }
 # stdin: `lspci`. Prints the first real display adapter (virtual-machine and server BMC adapters
 # do not count); nothing when there is none.
 lspci_gpu() {
@@ -135,7 +142,7 @@ detect_gpu() {
   elif command -v lspci >/dev/null 2>&1; then
     local adapter; adapter=$(lspci 2>/dev/null | lspci_gpu)
     [ -z "$name" ] && name=$adapter
-    [ -n "$adapter" ] && ldconfig -p 2>/dev/null | grep -q 'libvulkan\.so\.1' && vk=yes
+    [ -n "$adapter" ] && has_lib 'libvulkan\.so\.1' && vk=yes
   fi
   GPU_VARIANT=$(pick_gpu_variant "$mib" "$vk")
   case "$GPU_VARIANT" in
@@ -152,9 +159,24 @@ selftest_backend() {  # json -> metal | cuda | vulkan | cpu | (empty)
   printf '%s' "$1" | tr -d '\n' | sed -nE 's/.*"backend" *: *(\{[^}]*\}|"[^"]*").*/\1/p' \
     | grep -oiE 'metal|cuda|vulkan|cpu' | head -1 | tr '[:upper:]' '[:lower:]'
 }
+# The app prints "backend":"Cuda","device":"NVIDIA GeForce RTX 4070","backend_detail":"..." (cli.rs);
+# the detail reads "CUDA · NVIDIA GeForce RTX 4070", with the reason after it when a GPU build fell
+# back to the CPU. An object or a free-text "backend" value is printed as it is.
+selftest_field() {  # json key -> the key's string value (empty for null or missing)
+  printf '%s' "$1" | tr -d '\n' | sed -nE "s/.*\"$2\" *: *\"([^\"]*)\".*/\1/p"
+}
 selftest_backend_detail() {  # json -> the backend value as plain text
-  printf '%s' "$1" | tr -d '\n' | sed -nE 's/.*"backend" *: *(\{[^}]*\}|"[^"]*").*/\1/p' \
-    | sed -E 's/"[a-z_]+" *: *//g; s/[{}"]//g; s/ *, */ · /g'
+  local b; b=$(selftest_field "$1" backend)
+  case "$b" in
+    Metal|Cuda|Vulkan|Cpu)
+      case "$b" in Cuda) b=CUDA ;; Cpu) b=CPU ;; esac
+      local device reason
+      device=$(selftest_field "$1" device); reason=$(selftest_field "$1" backend_detail)
+      printf '%s%s%s\n' "$b" "${device:+ · $device}" "${reason:+ · $reason}" ;;
+    *)
+      printf '%s' "$1" | tr -d '\n' | sed -nE 's/.*"backend" *: *(\{[^}]*\}|"[^"]*").*/\1/p' \
+        | sed -E 's/"[a-z_]+" *: *//g; s/[{}"]//g; s/ *, */ · /g' ;;
+  esac
 }
 
 # Run a command with a time limit (macOS has no timeout(1) by default).

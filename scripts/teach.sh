@@ -3,8 +3,8 @@
 #   teach.sh "what it wrote" "what it should have written"
 #   teach.sh --last "the whole corrected text"     corrects the most recent dictation in history.jsonl
 # Exact mishearings become corrections.txt pairs; new names and emails go to dictionary.txt. Prints
-# what was learned as JSON. The running app reloads when it offers a reload command; otherwise use
-# Rules > Reload or restart it.
+# what was learned as JSON. The running app reloads when it offers a reload command; otherwise restart
+# the app.
 
 set -u
 . "$(dirname "$0")/common.sh"
@@ -28,7 +28,7 @@ fi
 "$PY" "$LEARN" "$DATA" "$PASTED" "$CORRECTED" || { echo "could not write to $DATA"; exit 1; }
 if app_installed && app_running; then
   if app_supports --reload && "$APP_BIN" --reload >/dev/null 2>&1; then echo "app reloaded its rules"
-  else echo "saved. The running app picks it up after Rules > Reload (or restart the app)."; fi
+  else echo "saved. Restart the app to pick it up (this build has no --reload)."; fi
 elif app_installed; then
   echo "saved. The app reads it when it starts."
 fi

@@ -43,13 +43,13 @@ esac
 check_model() {  # label file expected_bytes
   local f="$DATA/models/$2" size
   if [ ! -f "$f" ]; then
-    if [ -f "$f.part" ]; then bad "$1 model partly downloaded ($(human_bytes "$(file_bytes "$f.part")") of $(human_bytes "$3"))" "tray menu > Download models… resumes it, or install.sh"
-    else bad "$1 model missing ($2, $(human_bytes "$3"))" "tray menu > Download models…, or install.sh downloads it"; fi
+    if [ -f "$f.part" ]; then bad "$1 model partly downloaded ($(human_bytes "$(file_bytes "$f.part")") of $(human_bytes "$3"))" "tray menu > Download the models… resumes it, or install.sh"
+    else bad "$1 model missing ($2, $(human_bytes "$3"))" "tray menu > Download the models…, or install.sh downloads it"; fi
     return
   fi
   size=$(file_bytes "$f")
   if [ "$size" -eq "$3" ]; then ok "$1 model present ($(human_bytes "$size"))"
-  elif [ "$size" -lt "$3" ]; then bad "$1 model incomplete ($(human_bytes "$size") of $(human_bytes "$3"))" "delete $f and download again (tray > Download models…, or install.sh)"
+  elif [ "$size" -lt "$3" ]; then bad "$1 model incomplete ($(human_bytes "$size") of $(human_bytes "$3"))" "delete $f and download again (tray > Download the models…, or install.sh)"
   else warn "$1 model is $(human_bytes "$size"), expected $(human_bytes "$3") (a different build?)" "fine if you replaced it on purpose; otherwise delete it and run install.sh"; fi
 }
 
@@ -76,7 +76,8 @@ gpu_checks() {
   else info "this build has no --selftest, so the backend cannot be read"; return; fi
   local backend detail; backend=$(selftest_backend "$out"); detail=$(selftest_backend_detail "$out")
   if [ -z "$backend" ]; then
-    if [ -n "$out" ]; then info "this build does not report its backend (it predates the GPU builds)"
+    if grep -qE '"backend" *: *null' <<<"$out"; then info "the app did not say where the models run (no model loaded)"
+    elif [ -n "$out" ]; then info "this build does not report its backend (it predates the GPU builds)"
     else warn "the app's self-test failed: $(tail -1 "$err" 2>/dev/null | cut -c1-160)" "run scripts/test.sh; see $DATA/app.log"; fi
     rm -f "$err"; return
   fi
@@ -131,7 +132,7 @@ app_checks() {
   # permissions and autostart
   case "$OS" in
     mac)
-      info "macOS permissions cannot be read from a script. Dixi needs Accessibility (and on some versions Input Monitoring) plus Microphone, in System Settings > Privacy & Security. When one is missing the tray status line says so (\"Accessibility needed\")."
+      info "macOS permissions cannot be read from a script. Dixi needs Accessibility (and on some versions Input Monitoring) plus Microphone, in System Settings > Privacy & Security. When Accessibility is missing the tray menu starts with \"Allow Accessibility…\" and the tray tooltip says \"Accessibility needed\"."
       autostart=""
       for p in "$HOME/Library/LaunchAgents/$BUNDLE_ID.plist" "$HOME/Library/LaunchAgents/$APP_NAME.plist"; do
         [ -f "$p" ] && autostart="LaunchAgent $(basename "$p")" && break
