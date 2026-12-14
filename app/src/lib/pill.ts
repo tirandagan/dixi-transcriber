@@ -106,7 +106,7 @@ export function nextStep(reason: Reason, key: string, toggle: boolean): { text: 
     case "busy":
       return { text: "A microphone test is running. Try again when it ends." };
     case "paused":
-      return { text: "Dictation is paused. Choose Resume dictation in the menu bar, then try again." };
+      return { text: "Dictation is paused. Choose Resume listening for the key in the menu bar, then try again." };
     case "paste_blocked":
       return { text: "Dixi needs Accessibility to type into other apps. Switch it on in step 1; until then, your words wait on the clipboard.", fix: "permissions" };
     case "clipboard_only":

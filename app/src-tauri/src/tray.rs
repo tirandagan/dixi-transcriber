@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager, Wry};
 use crate::models::ModelStatus;
 use crate::permissions::PermState;
 use crate::settings::Mode;
-use crate::state::{DictationState, Msg, SharedState};
+use crate::state::{DictationState, Msg, Reason, SharedState};
 
 const TRAY_ID: &str = "main";
 const LAST_CHARS: usize = 48;
@@ -48,7 +48,7 @@ impl Look {
     }
 }
 
-/// The disabled first line of the menu, also used by `get_status`-adjacent UI.
+/// One line on what Dixi is doing: the tray icon's tooltip (the menu has no status row).
 pub fn status_line(app: &AppHandle) -> String {
     let shared = app.state::<SharedState>();
     let settings = shared.settings();
@@ -107,7 +107,8 @@ fn wrap_lines(text: &str, width: usize, max_lines: usize) -> Vec<String> {
             lines.push(std::mem::take(&mut line));
             if lines.len() == max_lines {
                 let l = lines.last_mut().unwrap();
-                *l = truncate(l, width.saturating_sub(1)) + "…";
+                let keep: String = l.chars().take(width.saturating_sub(1)).collect();
+                *l = format!("{}…", keep.trim_end());
                 return lines;
             }
         }
@@ -122,15 +123,6 @@ fn wrap_lines(text: &str, width: usize, max_lines: usize) -> Vec<String> {
     lines
 }
 
-fn truncate(s: &str, n: usize) -> String {
-    let one_line = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    if one_line.chars().count() <= n {
-        one_line
-    } else {
-        format!("{}…", one_line.chars().take(n).collect::<String>().trim_end())
-    }
-}
-
 /// "3 edits", "1 edit"; empty for none.
 pub fn edits_label(n: usize) -> String {
     match n {
@@ -140,13 +132,9 @@ pub fn edits_label(n: usize) -> String {
     }
 }
 
-/// `Last: "It takes about a minute." · 1 edit`: the suffix says there is something to check.
-fn last_line(text: &str, edits: usize) -> String {
-    let quoted = format!("Last: \"{}\"", truncate(text, LAST_CHARS));
-    match edits {
-        0 => quoted,
-        n => format!("{quoted} · {}", edits_label(n)),
-    }
+/// Paused, or showing for a moment that a press was ignored because it is paused.
+fn is_paused(state: &DictationState) -> bool {
+    matches!(state, DictationState::Paused | DictationState::Idle { reason: Some(Reason::Paused) })
 }
 
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
@@ -198,7 +186,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.append(&Submenu::with_items(app, "Last heard", last.is_some(), &refs)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
 
-    let paused = state == DictationState::Paused;
+    let paused = is_paused(&state);
     let pause_label = if paused { "Resume listening for the key" } else { "Pause listening for the key" };
     menu.append(&MenuItem::with_id(app, "pause", pause_label, true, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
@@ -322,7 +310,7 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
             crate::commands::update_settings(app, |s| s.mode = Mode::Toggle);
         }
         "pause" => {
-            let paused = shared.state() == DictationState::Paused;
+            let paused = is_paused(&shared.state());
             let _ = shared.tx.send(Msg::SetPaused(!paused));
         }
         "open" => crate::commands::show_main(app, "/"),
@@ -341,7 +329,10 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
         "quit" => app.exit(0),
         _ => {}
     }
-    // Check items toggle themselves on click; rebuild so they match the settings.
+    // Check items toggle themselves on click; rebuild so they match the settings. Force it: a click
+    // on the checked mode item unchecks it natively while the settings, and so the signature, stay
+    // the same. The menu has closed by now, so swapping it in is safe.
+    LAST_MENU.lock().unwrap().clear();
     refresh(app);
 }
 
@@ -350,13 +341,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn last_line_counts_edits() {
+    fn edits_label_counts() {
         assert_eq!(edits_label(0), "");
         assert_eq!(edits_label(1), "1 edit");
         assert_eq!(edits_label(3), "3 edits");
-        assert_eq!(last_line("It takes about a minute.", 1), "Last: \"It takes about a minute.\" · 1 edit");
-        assert_eq!(last_line("Hi.", 0), "Last: \"Hi.\"");
-        let long = "word ".repeat(30);
-        assert!(last_line(&long, 2).ends_with("…\" · 2 edits"));
+    }
+
+    #[test]
+    fn last_heard_wraps_into_short_lines() {
+        assert_eq!(wrap_lines("It takes about a minute.", LAST_CHARS, 8), vec!["It takes about a minute."]);
+        let long = "word ".repeat(40);
+        let lines = wrap_lines(&long, 20, 3);
+        assert_eq!(lines.len(), 3);
+        assert!(lines.iter().all(|l| l.chars().count() <= 20));
+        assert!(lines[2].ends_with('…'));
+        // a last line that fills the width exactly gets one ellipsis, not two
+        let lines = wrap_lines("abcdefghij abcdefghi abcdefghij abcdefghi more", 20, 2);
+        assert_eq!(lines, vec!["abcdefghij abcdefghi", "abcdefghij abcdefgh…"]);
+    }
+
+    #[test]
+    fn a_press_while_paused_still_reads_as_paused() {
+        assert!(is_paused(&DictationState::Paused));
+        assert!(is_paused(&DictationState::Idle { reason: Some(Reason::Paused) }));
+        assert!(!is_paused(&DictationState::IDLE));
+        assert!(!is_paused(&DictationState::Idle { reason: Some(Reason::TooShort) }));
     }
 }

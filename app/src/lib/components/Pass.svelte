@@ -10,7 +10,18 @@
     latest,
     onclose,
     onlearned,
-  }: { entry: HistoryEntry; seq: number; latest: boolean; onclose: () => void; onlearned?: () => void } = $props();
+    teach = false,
+    onteach,
+  }: {
+    entry: HistoryEntry;
+    seq: number;
+    latest: boolean;
+    onclose: () => void;
+    onlearned?: () => void;
+    /** Open with the teach form showing (the tray's "Fix a word in it…"); `onteach` says it opened. */
+    teach?: boolean;
+    onteach?: () => void;
+  } = $props();
 
   /** Where an edit came from, naming the rule when the core traced one. */
   function source(c: Change): string {
@@ -114,6 +125,13 @@
     editor?.focus();
   }
 
+  $effect(() => {
+    if (teach && !isLearn && entry.text) {
+      openEditor();
+      onteach?.();
+    }
+  });
+
   async function submit(ev: SubmitEvent) {
     ev.preventDefault();
     busy = true;
@@ -130,12 +148,22 @@
   }
 
   async function copy() {
-    await api.copy_text(entry.id);
-    show("copied");
+    error = "";
+    try {
+      await api.copy_text(entry.id);
+      show("copied");
+    } catch (e) {
+      error = `Could not copy: ${e}`;
+    }
   }
   async function pasteAgain() {
-    await api.paste_again();
-    show("pasted");
+    error = "";
+    try {
+      await api.paste_again();
+      show("pasted");
+    } catch (e) {
+      error = `Could not paste again: ${e}`;
+    }
   }
   async function pasteSpoken() {
     error = "";

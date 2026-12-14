@@ -13,8 +13,14 @@
   let starting = $state(false);
 
   onMount(() => {
-    const un = api.onModelProgress((p) => (progress[p.kind] = { bytes: p.bytes, total: p.total }));
-    return () => un.then((f) => f());
+    const subs = [
+      api.onModelProgress((p) => (progress[p.kind] = { bytes: p.bytes, total: p.total })),
+      // The core announces the status when a download ends, finished or failed; drop the last
+      // progress so a stopped download does not keep the button disabled at its last percent.
+      // While one is running, the next progress event puts it back within moments.
+      api.onStatusChanged(() => (progress = {})),
+    ];
+    return () => subs.forEach((p) => p.then((f) => f()));
   });
 
   function statusOf(kind: ModelKind): ModelStatus | null {

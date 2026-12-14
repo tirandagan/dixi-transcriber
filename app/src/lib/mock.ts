@@ -85,7 +85,7 @@ function copyKey(h: Hotkey): Hotkey {
 }
 
 function status(): Status {
-  return { state: dictState, asr, llm, permissions: { ...perms }, hotkey: copyKey(settings.hotkey), mode: settings.mode, version: "0.1.0", backend: backend(), gpu_build: gpuBuild };
+  return { state: dictState, asr, llm, permissions: { ...perms }, hotkey: copyKey(settings.hotkey), mode: settings.mode, version: "0.1.1", backend: backend(), gpu_build: gpuBuild };
 }
 function statusChanged() {
   emit("status-changed", status());
@@ -247,6 +247,7 @@ const EVAL_CONT: [string | null, string, string][] = [
 
 const EVAL_OUT: [string, string, string | null][] = [
   ["I wanted to take three of them no I meant two of them", "I wanted to take two of them.", null],
+  ["the login page still throws on an empty password new paragraph the fix is to validate the form before the request goes out", "The login page still throws on an empty password.\n\nThe fix is to validate the form before the request goes out.", null],
   ["There are three things here. First, let's eat it. Two, let's drink it. Three, let's drive.", "There are three things here:\n\n1. Let's eat it.\n2. Let's drink it.\n3. Let's drive.", null],
   ["okay two changes first rename the get user function to fetch user second no wait actually keep the name but add a return type", "Two changes:\n\n1. Rename the get user function to fetch user.\n2. Keep the name but add a return type.", null],
   ["can you check why the staging build is failing", "Can you check why the staging build is failing?", null],

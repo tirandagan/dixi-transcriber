@@ -11,16 +11,22 @@
   ];
 
   // The row the user just sent to System Settings; it shows "then come back" until it is granted.
+  // It gives the button back when the answer was no (the microphone prompt's Don't Allow turns
+  // Unknown into Denied) or after the 90 s of fast polling, so the row is never left without one.
   let waiting = $state<keyof Permissions | null>(null);
+  let waitingFrom: PermState | null = null;
   let fastUntil = 0;
 
   async function check() {
     perms = await api.check_permissions();
-    if (waiting && perms?.[waiting] === "Granted") waiting = null;
+    if (!waiting || !perms) return;
+    const now = perms[waiting];
+    if (now === "Granted" || now !== waitingFrom || Date.now() > fastUntil) waiting = null;
   }
 
   async function open(key: keyof Permissions) {
     waiting = key;
+    waitingFrom = perms?.[key] ?? "Unknown";
     fastUntil = Date.now() + 90_000;
     await api.open_permission_settings(key);
   }

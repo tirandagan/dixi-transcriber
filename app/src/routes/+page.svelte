@@ -52,6 +52,9 @@
   let search = $state<HTMLInputElement>();
   let list = $state<HTMLOListElement>();
   let reduced = $state(false);
+  // The tray's "Fix a word in it…" opens `/?select=<id>&teach=1`: that row, with the teach form open.
+  const asked = new URLSearchParams(location.search);
+  let teachId = $state<string | null>(asked.get("teach") ? asked.get("select") : null);
 
   const taught = $derived(taughtIds(entries));
   const states = $derived(new Map(entries.map((e) => [e.id, rowState(e, taught)])));
@@ -87,6 +90,13 @@
     const acked = new Set(entries.filter((e) => e.acknowledged).map((e) => e.id));
     entries = fetched.map((e) => (acked.has(e.id) ? { ...e, acknowledged: true } : e));
     loaded = true;
+    const wanted = asked.get("select");
+    if (selectedId === null && wanted && entries.some((e) => e.id === wanted)) {
+      const e = entries.find((x) => x.id === wanted)!;
+      select(e);
+      await tick();
+      list?.querySelector<HTMLButtonElement>(`[data-id="${CSS.escape(e.id)}"]`)?.scrollIntoView({ block: "nearest" });
+    }
     if (selectedId === null) selectedId = (entries.find((e) => !e.acknowledged) ?? entries[0])?.id ?? null;
   }
 
@@ -268,6 +278,8 @@
       latest={selected.id === latestDictation}
       onclose={() => (selectedId = null)}
       onlearned={() => select(selected)}
+      teach={selected.id === teachId}
+      onteach={() => (teachId = null)}
     />
   {/if}
 </div>

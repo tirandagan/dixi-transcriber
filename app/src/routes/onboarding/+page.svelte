@@ -71,9 +71,13 @@
   async function finish() {
     if (!s) return;
     finishing = true;
-    s.onboarded = true;
-    await api.set_settings($state.snapshot(s));
-    goto("/");
+    try {
+      s = await api.set_settings({ ...$state.snapshot(s), onboarded: true });
+      goto("/");
+    } catch {
+      // Not saved: stay here with the button back, so setup is not marked done by mistake.
+      finishing = false;
+    }
   }
 
   function simulate() {
@@ -133,15 +137,15 @@
     {:else if step === 1}
       <header>
         <h1 class="display">Two models, downloaded once.</h1>
-        <p class="lead">One turns speech into text, the other tidies it into a clean message. Both run on this computer's graphics chip, so dictation works offline and stays private.</p>
+        <p class="lead">One turns speech into text, the other tidies it into a clean message. Both run on this computer, so dictation works offline and stays private.</p>
       </header>
       <section class="proof" aria-label="Model downloads">
         <Models />
       </section>
     {:else if step === 2}
       <header>
-        <h1 class="display">{verb} {key}, speak, release.</h1>
-        <p class="lead">This is the key you hold while talking. The default suits most keyboards; pick another if {key} already does something for you.</p>
+        <h1 class="display">{verb === "Tap" ? `Tap ${key}, speak, tap again.` : `Hold ${key}, speak, release.`}</h1>
+        <p class="lead">This is the key you {verb === "Tap" ? "tap to start and stop" : "hold while talking"}. The default suits most keyboards; pick another if {key} already does something for you.</p>
       </header>
       <section class="proof gate" aria-label="Hotkey">
         <p class="display code" class:long={!capturing && key.length > 5} aria-live="polite">{capturing ? "…" : key}</p>

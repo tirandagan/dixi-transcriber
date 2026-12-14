@@ -10,7 +10,12 @@ export function startStatus() {
   started = true;
   api.get_status().then((s) => (live.status = s));
   api.onStatusChanged((s) => (live.status = s));
-  api.onDictationState((e) => (live.reason = e.reason ?? null));
+  // `status-changed` is not sent for dictation states (only `dictation-state` is), so keep the
+  // status's state current from it: the chip shows LISTENING, TRANSCRIBING and PAUSED.
+  api.onDictationState((e) => {
+    live.reason = e.reason ?? null;
+    if (live.status) live.status.state = e.state;
+  });
 }
 
 /** The top-bar chip: "LOCAL · READY · HOLD FN", what is in the way, or for a moment why the last
