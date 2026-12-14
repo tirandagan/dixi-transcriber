@@ -16,8 +16,8 @@ Each master SVG has a PNG of the same name beside it. The standard mark and hori
 | [mark.svg](mark.svg) · [mark-light.svg](mark-light.svg) | Symbol alone, 500 × 500 |
 | [logo-horizontal.svg](logo-horizontal.svg) · [logo-horizontal-light.svg](logo-horizontal-light.svg) | Symbol and lowercase Space Grotesk wordmark, 1048 × 380 |
 | [app-icon-1024.svg](app-icon-1024.svg) | Desktop icon. Keep the full 1024 × 1024 navy square. The mark has 102 px of clearance on each side. Leave corner masking to the platform. |
-| [cover.svg](../cover.svg) | README card, 1200 × 480. [cover.webp](../cover.webp) is the lossless web export. |
-| [social-1200x630.svg](../social-1200x630.svg) | GitHub social preview with an inset ticket and opaque margins. Upload the [PNG](../social-1200x630.png). |
+| [cover.svg](cover.svg) | README card, 1200 × 480. [cover.webp](../cover.webp) is the lossless web export. |
+| [social-1200x630.svg](social-1200x630.svg) | GitHub social preview with an inset ticket and opaque margins. Upload the [PNG](../social-1200x630.png). |
 
 The [Tauri icons directory](../../app/src-tauri/icons/) holds the generated macOS `icon.icns`, Windows `icon.ico`, desktop and store PNGs, and Android and iOS sizes. The tray artwork in the same directory has its own SVG masters.
 
@@ -58,7 +58,7 @@ The SVGs contain original geometry and outlines shaped with HarfBuzz and FontToo
 From the repository root, run these commands to refresh the rasters. The final command regenerates the platform set from the square PNG.
 
 ```sh
-for source in docs/brand/*.svg docs/cover.svg docs/social-1200x630.svg app/src-tauri/icons/tray-*.svg
+for source in docs/brand/*.svg docs/brand/cover.svg docs/brand/social-1200x630.svg app/src-tauri/icons/tray-*.svg
 do
   rsvg-convert "$source" -o "${source%.svg}.png"
 done
