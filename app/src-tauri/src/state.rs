@@ -699,6 +699,7 @@ impl Core {
             w.sound(Sound::Stop);
         }
         job.raw_only = !settings.cleanup;
+        job.test = rec.test.is_some();
         let peak = peak(&job.pcm16k);
         let seq = self.next_seq;
         self.next_seq += 1;
@@ -921,7 +922,7 @@ mod tests {
             // Each recording is told apart by its one sample.
             self.next_pcm += 1.0;
             let sample = if self.silent { 0.0 } else { self.next_pcm };
-            Job { pcm16k: vec![sample], raw_only: false, seconds: 1.0 }
+            Job { pcm16k: vec![sample], raw_only: false, seconds: 1.0, test: false }
         }
         fn mic_warm(&mut self, on: bool) {
             self.warm.push(on);
@@ -1217,8 +1218,11 @@ mod tests {
         assert!(w.recording);
         c.tick(&mut w, t0 + TEST_SECONDS);
         assert_eq!(w.submitted.len(), 1);
+        assert!(w.submitted[0].1.test, "the engine is told it is a test, so it is never joined");
         done(&mut c, &mut w, 0, "testing", t0 + TEST_SECONDS + ms(100));
         assert!(w.pasted.is_empty());
+        hold(&mut c, &mut w, t0 + ms(5000), ms(1000));
+        assert!(!w.submitted[1].1.test);
         assert_eq!(answer.recv().ok().and_then(|r| r.ok()).map(|o| o.text), Some("testing".into()));
     }
 

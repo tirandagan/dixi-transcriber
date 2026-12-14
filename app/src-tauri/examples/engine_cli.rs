@@ -39,7 +39,7 @@ fn main() -> Result<(), String> {
     }
 
     for run in 0..3 {
-        let job = Job { pcm16k: pcm.clone(), raw_only: false, seconds };
+        let job = Job { pcm16k: pcm.clone(), raw_only: false, seconds, test: false };
         let t = Instant::now();
         let out = engine.transcribe(job)?;
         println!(

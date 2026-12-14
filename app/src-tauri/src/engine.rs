@@ -881,7 +881,9 @@ impl Engine {
     fn dictate(&mut self, job: &Job, mut reply: Replier) {
         // when the recording began (no earlier: a queued job waited after it ended)
         let started = Instant::now().checked_sub(Duration::from_secs_f32(job.seconds.max(0.0))).unwrap_or_else(Instant::now);
-        let previous = continues_from(self.said.as_ref(), started, self.settings.join_seconds, self.settings.paste).map(str::to_string);
+        // a microphone test is never pasted: nothing to join it to, nor to join to it
+        let said = self.said.as_ref().filter(|_| !job.test);
+        let previous = continues_from(said, started, self.settings.join_seconds, self.settings.paste).map(str::to_string);
         let (raw, asr_ms) = match self.hear(job) {
             Ok(h) => h,
             Err(e) => return reply.done(Err(e)),
@@ -897,7 +899,7 @@ impl Engine {
         reply.heard(Heard { raw: raw.clone(), text: fixed, asr_ms, budget_ms: budget.as_millis() as u32, changes, continues });
         let result = self.finish_text(&raw, job.raw_only, previous.as_deref(), Some(Instant::now() + budget), &mut out).map(|()| out);
         if let Ok(o) = &result {
-            if !o.text.trim().is_empty() {
+            if !o.text.trim().is_empty() && !job.test {
                 self.said = Some((Instant::now(), o.text.clone()));
             }
         }

@@ -34,6 +34,9 @@ pub struct Job {
     pub pcm16k: Vec<f32>,
     pub raw_only: bool,
     pub seconds: f32,
+    /// A microphone test (Settings, onboarding): never pasted, so it neither continues the last
+    /// dictation nor is continued by the next one.
+    pub test: bool,
 }
 
 enum Cmd {
@@ -225,7 +228,7 @@ fn audio_thread(rx: Receiver<Cmd>, level: Arc<AtomicU32>) {
                         let mut mono = std::mem::take(&mut taken);
                         mono.extend(l.rx.try_iter().flatten());
                         let pcm16k = resample(mono, l.rate);
-                        Job { seconds: pcm16k.len() as f32 / TARGET_RATE as f32, pcm16k, raw_only: false }
+                        Job { seconds: pcm16k.len() as f32 / TARGET_RATE as f32, pcm16k, raw_only: false, test: false }
                     }
                     None => Job::default(),
                 };
