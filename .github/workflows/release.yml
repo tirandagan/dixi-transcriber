@@ -119,7 +119,9 @@ jobs:
           # 12.9.1's Windows installer exited with an error on the runner (run 49341627568); 12.8.1
           # installs. ggml-cuda includes <nvml.h>, hence the nvml development package on both.
           cuda: "12.8.1"
-          method: network
+          # NVIDIA's network installer exits with an error on windows-latest (runs 49341627568 and
+          # 49355558456); the full installer works there.
+          method: ${{ runner.os == 'Windows' && 'local' || 'network' }}
           sub-packages: ${{ runner.os == 'Windows' && '["nvcc", "nvvm", "crt", "cudart", "cublas", "cublas_dev", "thrust", "nvml_dev", "visual_studio_integration"]' || '["nvcc", "cudart-dev", "cccl", "nvml-dev"]' }}
           non-cuda-sub-packages: ${{ runner.os == 'Linux' && '["libcublas", "libcublas-dev"]' || '[]' }}
           use-github-cache: false
@@ -133,7 +135,14 @@ jobs:
           echo "CMAKE_CUDA_ARCHITECTURES=$archs" >> "$GITHUB_ENV"
           # transcribe-cpp-sys reads its CMake overrides from here. NO_VMM keeps libggml-cuda off
           # the driver library, as the gpu-cuda feature does for llama (see Cargo.toml).
-          echo "TRANSCRIBE_CMAKE_ARGS=-DGGML_CUDA_NO_VMM=ON -DCMAKE_CUDA_ARCHITECTURES=$archs" >> "$GITHUB_ENV"
+          echo "TRANSCRIBE_CMAKE_ARGS=-DGGML_CUDA_NO_VMM=ON -DCMAKE_CUDA_ARCHITECTURES=$archs -DCMAKE_POSITION_INDEPENDENT_CODE=ON" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = Linux ]; then
+            # CUDA objects linked into the shared transcribe library need PIC (run 49355558456:
+            # "relocation R_X86_64_PC32 cannot be used against symbol 'stderr'").
+            echo "CFLAGS=-fPIC" >> "$GITHUB_ENV"
+            echo "CXXFLAGS=-fPIC" >> "$GITHUB_ENV"
+            echo "CUDAFLAGS=-Xcompiler -fPIC" >> "$GITHUB_ENV"
+          fi
           nvcc --version
 
       - name: MSVC environment for the nested CMake builds (vulkan shaders, CUDA)
@@ -154,6 +163,13 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
 
+      - name: Short build directory on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        # ggml's nested Vulkan shader build crosses the 260-character path limit under
+        # app/src-tauri/target (run 49355558456: "Not a file"); tauri reads cargo's target dir.
+        run: echo "CARGO_TARGET_DIR=D:/t" >> "$GITHUB_ENV"
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: swatinem/rust-cache@v2
@@ -172,7 +188,7 @@ jobs:
         run: npm run tauri build -- ${{ matrix.args }}
 
       - name: Name and attach the ${{ matrix.variant }} bundle
-        working-directory: app/src-tauri/target/release/bundle
+        working-directory: app
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -180,6 +196,7 @@ jobs:
           VARIANT: ${{ matrix.variant }}
         run: |
           shopt -s nullglob
+          cd "${CARGO_TARGET_DIR:-src-tauri/target}/release/bundle"
           if [ "$VARIANT" = cpu ]; then
             # tauri's own names are the ones install.sh expects for the CPU builds.
             files=(dmg/Dixi_*_aarch64.dmg appimage/Dixi_*_amd64.AppImage deb/Dixi_*_amd64.deb nsis/Dixi_*_x64-setup.exe)
@@ -198,7 +215,8 @@ jobs:
           du -h "$dst" | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "$RUNNER_OS" = Linux ]; then
             # The largest files inside, to see whether a CUDA library was bundled twice.
-            (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/app/src-tauri/target/release/bundle/$dst" --appimage-extract >/dev/null \
+            bundle_dir="$PWD"
+            (cd "$RUNNER_TEMP" && "$bundle_dir/$dst" --appimage-extract >/dev/null \
               && find squashfs-root -type f -size +5M -exec du -h {} + | sort -rh | head -15) | tee -a "$GITHUB_STEP_SUMMARY"
           fi
           gh release upload "$TAG" "$dst" --repo "$GITHUB_REPOSITORY" --clobber
