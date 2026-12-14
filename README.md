@@ -48,6 +48,20 @@ corrections, history and cleanup prompt carry over.
    dictation" or "add X to my dictation dictionary" trigger it directly.
 </details>
 
+## Screens
+
+The Board: every dictation with what was heard, what was pasted and what the cleanup changed.
+
+<img src="./docs/screens/board-1x.png" width="100%" alt="The Dixi Board: a table of dictations with time, heard, pasted, took and state columns, and a side panel for the selected dictation showing the changes the cleanup made and a Teach a correction button." />
+
+Settings: hotkey, dictation options, the two models and the permissions in one place.
+
+<img src="./docs/screens/settings-1x.png" width="100%" alt="The Dixi Settings page: the fn hotkey with hold or toggle mode, dictation switches for cleanup, transcript style, language, paste, sound cues, floating pill and start at login, and panels for the microphone test, the two loaded models and the granted permissions." />
+
+**Setting it up:** first run walks you through permissions, the model download and the hotkey, then you add your own words and teach it a correction from the Board.
+
+<img src="./docs/configure.gif" width="100%" alt="Screen recording of Dixi's setup: permissions switch to granted, the two models download, the hotkey changes to Right Ctrl, the Settings page, a term added to the dictionary on the Words page, and a correction taught on the Board." />
+
 ## Minimum requirements for decent performance
 
 | Platform | Needs | Notes |
