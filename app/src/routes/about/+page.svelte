@@ -69,6 +69,7 @@
 <svelte:head><title>About · Dixi</title></svelte:head>
 
 <div class="page">
+<div class="inner">
   <section class="hero">
     <p class="kicker">Push-to-talk dictation, all on this machine</p>
     <h1>Dixi <span class="ver">{version}</span></h1>
@@ -97,10 +98,15 @@
 
   <p class="foot">Thank you to everyone who maintains these projects. If Dixi helps you, a star on GitHub helps others find it.</p>
 </div>
+</div>
 
 <style>
   .page {
+    height: 100%;
+    overflow-y: auto;
     padding: 28px var(--gutter) 40px;
+  }
+  .inner {
     display: grid;
     gap: 20px;
     max-width: 820px;
