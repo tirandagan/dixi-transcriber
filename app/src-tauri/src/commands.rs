@@ -73,6 +73,7 @@ pub fn apply_settings(app: &AppHandle, new: Settings) -> Result<Settings, String
     let shared = app.state::<SharedState>();
     let old = shared.settings();
     crate::settings::save(&shared.data_dir, &new)?;
+    crate::paste::set_paragraph_key(new.paragraph_key);
     *shared.settings.lock().unwrap() = new.clone();
     if old.hotkey != new.hotkey {
         if let Some(h) = shared.hotkey.lock().unwrap().as_ref() {

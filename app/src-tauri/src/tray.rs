@@ -97,6 +97,31 @@ pub fn status_line(app: &AppHandle) -> String {
     format!("● {text}")
 }
 
+/// Word-wraps `text` into at most `max_lines` lines of about `width` characters; a last line that
+/// cannot fit ends in an ellipsis.
+fn wrap_lines(text: &str, width: usize, max_lines: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
+            lines.push(std::mem::take(&mut line));
+            if lines.len() == max_lines {
+                let l = lines.last_mut().unwrap();
+                *l = truncate(l, width.saturating_sub(1)) + "…";
+                return lines;
+            }
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
 fn truncate(s: &str, n: usize) -> String {
     let one_line = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if one_line.chars().count() <= n {
@@ -136,28 +161,41 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     // Reads top to bottom the way the day goes: what is going on, what was just said, what to do
     // about it, then how it behaves, then where to go. Settings that are rarely touched sit in
     // submenus so the top level stays short.
+    // No status line: the menu cannot be read while dictating, so the top row is only used when
+    // something needs attention (Tiran, 2026-12-14).
     let menu = Menu::new(app)?;
-    menu.append(&MenuItem::with_id(app, "status", status_line(app), false, None::<&str>)?)?;
     if needs_models {
         menu.append(&MenuItem::with_id(app, "download", "Download the models…", true, None::<&str>)?)?;
     }
     if needs_ax {
-        menu.append(&MenuItem::with_id(app, "grant_ax", "Allow Accessibility…", true, None::<&str>)?)?;
+        menu.append(&MenuItem::with_id(app, "grant_ax", "Allow Accessibility… (if it already shows on, remove and re-add Dixi)", true, None::<&str>)?)?;
     }
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    if needs_models || needs_ax {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
 
-    let last_label = match &last {
-        Some(e) => last_line(&e.text, e.changes.len()),
-        None => "Nothing dictated yet".to_string(),
-    };
-    // Enabled only when the spoken version differs from what was pasted (reads corrections.txt,
-    // a few lines, so names stay fixed in what it would paste).
+    // "Last heard" is a flyout: the text wrapped into short lines (a native menu cannot wrap), then
+    // what can be done with it. Keeping it off the top level keeps the menu narrow.
     let corrections = shared.store.get_corrections().unwrap_or_default();
     let can_paste_spoken = last.as_ref().is_some_and(|e| crate::commands::spoken_text(e, &corrections).is_some());
-    menu.append(&MenuItem::with_id(app, "last", last_label, false, None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "correct", "Fix a word in it…", last.is_some(), None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "paste_again", "Paste it again", last.is_some(), None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "paste_spoken", "Paste it as spoken", can_paste_spoken, None::<&str>)?)?;
+    let mut items: Vec<Box<dyn tauri::menu::IsMenuItem<Wry>>> = Vec::new();
+    match &last {
+        Some(e) => {
+            for (i, line) in wrap_lines(&e.text, LAST_CHARS, 8).into_iter().enumerate() {
+                items.push(Box::new(MenuItem::with_id(app, format!("last_{i}"), line, false, None::<&str>)?));
+            }
+            if !e.changes.is_empty() {
+                items.push(Box::new(MenuItem::with_id(app, "last_edits", edits_label(e.changes.len()), false, None::<&str>)?));
+            }
+        }
+        None => items.push(Box::new(MenuItem::with_id(app, "last_0", "Nothing dictated yet", false, None::<&str>)?)),
+    }
+    items.push(Box::new(PredefinedMenuItem::separator(app)?));
+    items.push(Box::new(MenuItem::with_id(app, "correct", "Fix a word in it…", last.is_some(), None::<&str>)?));
+    items.push(Box::new(MenuItem::with_id(app, "paste_again", "Paste it again", last.is_some(), None::<&str>)?));
+    items.push(Box::new(MenuItem::with_id(app, "paste_spoken", "Paste it as spoken", can_paste_spoken, None::<&str>)?));
+    let refs: Vec<&dyn tauri::menu::IsMenuItem<Wry>> = items.iter().map(|b| b.as_ref()).collect();
+    menu.append(&Submenu::with_items(app, "Last heard", last.is_some(), &refs)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
 
     let paused = state == DictationState::Paused;
@@ -232,6 +270,8 @@ static LAST_MENU: std::sync::Mutex<String> = std::sync::Mutex::new(String::new()
 pub fn refresh(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
     let state = app.state::<SharedState>().state();
+    // The status moved out of the menu; the icon's tooltip carries it.
+    let _ = tray.set_tooltip(Some(status_line(app)));
     match build_menu(app) {
         Ok(menu) => {
             let sig = menu_signature(&menu);

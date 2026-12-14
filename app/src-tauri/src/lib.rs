@@ -103,6 +103,7 @@ pub fn run() {
     let data_dir = settings::data_dir();
     init_log(&data_dir);
     let initial = settings::load(&data_dir);
+    paste::set_paragraph_key(initial.paragraph_key);
     log::info!("Dixi starting, data dir {}", data_dir.display());
 
     // CLI entry points run before Tauri (and before single-instance forwarding) and exit.

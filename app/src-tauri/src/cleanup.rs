@@ -21,6 +21,8 @@ pub const DEFAULT_PROMPT: &str = include_str!("../../../assets/cleanup_prompt.tx
 pub const EVAL_CASES: &[&str] = &[
     // corrections and lists (the two behaviours the prompt was written for)
     "I wanted to take three of them no I meant two of them",
+    // a spoken paragraph break becomes a blank line
+    "the login page still throws on an empty password new paragraph the fix is to validate the form before the request goes out",
     "There are three things here. First, let's eat it. Two, let's drink it. Three, let's drive.",
     "okay two changes first rename the get user function to fetch user second no wait actually keep the name but add a return type",
     // must not be answered, only cleaned
@@ -680,7 +682,7 @@ mod tests {
 
     #[test]
     fn eval_cases_copied() {
-        assert_eq!(EVAL_CASES.len(), 13);
+        assert_eq!(EVAL_CASES.len(), 14);
         assert!(DEFAULT_PROMPT.starts_with("You are a transcript cleanup engine"));
     }
 }

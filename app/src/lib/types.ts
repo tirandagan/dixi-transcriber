@@ -28,6 +28,7 @@ export interface Settings {
   language: string;
   cleanup: boolean;
   transcript_style: Style;
+  paragraph_key: "CmdEnter" | "ShiftEnter" | "OptionEnter" | "CtrlJ" | "Plain";
   paste: boolean;
   pill: boolean;
   autostart: boolean;

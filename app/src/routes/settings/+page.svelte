@@ -119,6 +119,16 @@
               <Segmented label="Transcript style" bind:value={s.transcript_style} options={[["Clean", "Clean"], ["Verbatim", "Verbatim"]]} onchange={() => save("Style")} />
             </div>
             <div class="row">
+              <div><p class="name">Paragraph breaks</p><p class="why">What Dixi presses between paragraphs so a blank line becomes a line break in the app in front instead of sending the message. Claude Code takes ⌘ Return in most terminals.</p></div>
+              <select class="field" bind:value={s.paragraph_key} onchange={() => save("Paragraph breaks")} aria-label="Paragraph breaks">
+                <option value="CmdEnter">⌘ Return</option>
+                <option value="ShiftEnter">⇧ Return</option>
+                <option value="OptionEnter">⌥ Return</option>
+                <option value="CtrlJ">Control J</option>
+                <option value="Plain">Paste as is</option>
+              </select>
+            </div>
+            <div class="row">
               <div><p class="name">Language</p><p class="why">The language you speak. Auto-detect works, a fixed choice is a little more accurate.</p></div>
               <select class="field" bind:value={s.language} onchange={() => save("Language")} aria-label="Language">
                 {#each LANGUAGES as [code, name]}<option value={code}>{name}</option>{/each}

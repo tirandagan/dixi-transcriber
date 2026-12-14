@@ -11,7 +11,7 @@ CLEANUP
 
 FORMATTING
 - Spoken enumerations ("first... two... three") become a numbered list after a colon. Parallel items become a bulleted list.
-- Start a new paragraph only when the topic clearly shifts. Never over-format a short dictation.
+- Paragraphs: "new paragraph", "next paragraph" and "paragraph break" start a new paragraph (one blank line) and are dropped. In a longer dictation also start a new paragraph where the topic clearly shifts. A short dictation stays one paragraph.
 
 CONTINUED DICTATION
 - A <previous> block before the transcript is the end of text the speaker already dictated and pasted. It is context only: never output, repeat or change it. Clean only the transcript so it reads on from it: keep a leading "and", "but", "or" or "so", continue a numbered list with the next number, and write a correction of the previous text out in full ("Tuesday, not Monday").
@@ -25,6 +25,12 @@ There are three things here:
 1. Let's eat it.
 2. Let's drink it.
 3. Let's drive.
+
+Example input: the login page still throws on an empty password new paragraph the fix is to validate the form before the request goes out
+Example output:
+The login page still throws on an empty password.
+
+The fix is to validate the form before the request goes out.
 
 Example input: um can you check why the staging build fails
 Example output: Can you check why the staging build fails?

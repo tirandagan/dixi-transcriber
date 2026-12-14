@@ -59,7 +59,7 @@ let kept: [string, string][] = [];
 
 const fresh = params.has("fresh");
 let settings: Settings = {
-  hotkey: { key: "fn", modifiers: [], label: "fn" }, mode: "Hold", cues: true, quiet_others: true, language: "en", cleanup: true, transcript_style: "Clean",
+  hotkey: { key: "fn", modifiers: [], label: "fn" }, mode: "Hold", cues: true, quiet_others: true, language: "en", cleanup: true, transcript_style: "Clean", paragraph_key: "CmdEnter",
   paste: true, pill: true, autostart: true, onboarded: !fresh, memory: "Ready", gpu: "Auto", join_seconds: 20,
 };
 // `?gpu` previews a CUDA build: the Settings switch and an NVIDIA readout.

@@ -5,7 +5,7 @@
   let { poll = true, perms = $bindable(null) }: { poll?: boolean; perms?: Permissions | null } = $props();
 
   const ITEMS: { key: keyof Permissions; name: string; why: string }[] = [
-    { key: "accessibility", name: "Accessibility", why: "Lets it paste into the app you are typing in." },
+    { key: "accessibility", name: "Accessibility", why: "Lets it see the hotkey and paste into the app you are typing in. If System Settings already shows Dixi on after an update, remove it with the minus button and add it again: macOS ties the grant to each build." },
     { key: "input_monitoring", name: "Input Monitoring", why: "Optional: Accessibility already covers the hotkey. Turn this on only if the key stays dead." },
     { key: "microphone", name: "Microphone", why: "Lets it hear you while the key is held. Audio never leaves this computer." },
   ];

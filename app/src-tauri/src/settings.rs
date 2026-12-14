@@ -96,6 +96,23 @@ impl Memory {
     }
 }
 
+/// What is sent between paragraphs when pasting, so a blank line in the dictation becomes a
+/// line break in the app in front rather than a submitted message. `Plain` pastes the text as is.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParagraphKey {
+    CmdEnter,
+    ShiftEnter,
+    OptionEnter,
+    CtrlJ,
+    Plain,
+}
+
+impl Default for ParagraphKey {
+    fn default() -> Self {
+        if cfg!(target_os = "macos") { ParagraphKey::CmdEnter } else { ParagraphKey::ShiftEnter }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -109,6 +126,8 @@ pub struct Settings {
     pub cleanup: bool,
     pub transcript_style: Style,
     pub paste: bool,
+    /// Key chord sent for each paragraph break while pasting (see `ParagraphKey`).
+    pub paragraph_key: ParagraphKey,
     pub pill: bool,
     pub autostart: bool,
     pub onboarded: bool,
@@ -137,6 +156,7 @@ impl Default for Settings {
             cleanup: true,
             transcript_style: Style::Clean,
             paste: true,
+            paragraph_key: ParagraphKey::default(),
             pill: true,
             autostart: true,
             onboarded: false,

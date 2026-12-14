@@ -13,12 +13,42 @@ use std::time::Duration;
 
 use arboard::Clipboard;
 use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+use crate::settings::ParagraphKey;
 
 static CLIPBOARD: Mutex<Option<Clipboard>> = Mutex::new(None);
 
 /// The end of the last text sent with Cmd/Ctrl+V (`TAIL_CHARS` at most); `None` until then.
 static LAST: Mutex<Option<String>> = Mutex::new(None);
 const TAIL_CHARS: usize = 400;
+/// The chord sent between paragraphs; set from the settings at start and on every change.
+static PARAGRAPH_KEY: Mutex<ParagraphKey> = Mutex::new(ParagraphKey::CmdEnter);
+/// Pause between a pasted paragraph and the break that follows it, so the app in front has taken
+/// the paste before the key arrives.
+const BETWEEN: Duration = Duration::from_millis(90);
+
+pub fn set_paragraph_key(key: ParagraphKey) {
+    if let Ok(mut k) = PARAGRAPH_KEY.lock() {
+        *k = key;
+    }
+}
+
+fn paragraph_key() -> ParagraphKey {
+    PARAGRAPH_KEY.lock().map(|k| *k).unwrap_or_default()
+}
+
+/// Splits on blank lines; single line breaks (list items) stay inside a paragraph.
+pub fn paragraphs(text: &str) -> Vec<&str> {
+    text.split("\n\n").map(str::trim_matches_newlines).filter(|p| !p.is_empty()).collect()
+}
+
+trait TrimNewlines {
+    fn trim_matches_newlines(&self) -> &str;
+}
+impl TrimNewlines for str {
+    fn trim_matches_newlines(&self) -> &str {
+        self.trim_matches('\n')
+    }
+}
 
 /// Wait after the hotkey release so the modifier state has settled before we press Cmd+V.
 const SETTLE: Duration = Duration::from_millis(60);
@@ -45,7 +75,49 @@ pub fn paste_text(text: &str, paste: bool) -> Result<(), String> {
     if std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland") {
         return paste_wayland().inspect(|()| remember(text));
     }
-    send_paste_chord().inspect(|()| remember(text))
+    let key = paragraph_key();
+    let parts = paragraphs(text);
+    if key == ParagraphKey::Plain || parts.len() < 2 {
+        return send_paste_chord().inspect(|()| remember(text));
+    }
+    // Paragraph by paragraph: paste one, send the break chord, paste the next. The whole text
+    // goes back on the clipboard at the end so "paste again" by hand gives all of it.
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            send_break(key)?;
+            std::thread::sleep(BETWEEN);
+        }
+        set_clipboard(part)?;
+        std::thread::sleep(SETTLE);
+        send_paste_chord()?;
+        std::thread::sleep(BETWEEN);
+    }
+    set_clipboard(text)?;
+    remember(text);
+    Ok(())
+}
+
+/// The paragraph break as a key chord. Physical keycodes on macOS (see `send_paste_chord`).
+fn send_break(key: ParagraphKey) -> Result<(), String> {
+    let mut enigo = Enigo::new(&Settings::default()).map_err(|e| format!("paste: {e}"))?;
+    let (modifier, main) = match key {
+        ParagraphKey::CmdEnter => (Some(if cfg!(target_os = "macos") { Key::Meta } else { Key::Control }), Key::Return),
+        ParagraphKey::ShiftEnter => (Some(Key::Shift), Key::Return),
+        ParagraphKey::OptionEnter => (Some(Key::Alt), Key::Return),
+        #[cfg(target_os = "macos")]
+        ParagraphKey::CtrlJ => (Some(Key::Control), Key::Other(38)), // kVK_ANSI_J
+        #[cfg(not(target_os = "macos"))]
+        ParagraphKey::CtrlJ => (Some(Key::Control), Key::Unicode('j')),
+        ParagraphKey::Plain => (None, Key::Return),
+    };
+    if let Some(m) = modifier {
+        enigo.key(m, Direction::Press).map_err(|e| format!("paste: {e}"))?;
+    }
+    let click = enigo.key(main, Direction::Click);
+    if let Some(m) = modifier {
+        let _ = enigo.key(m, Direction::Release);
+    }
+    click.map_err(|e| format!("paste: {e}"))
 }
 
 /// A dictation: when it `continues` the previous one and that was pasted, the separator the join
@@ -161,5 +233,17 @@ mod tests {
         assert_eq!(separator("1. Rename it.", "And that is all."), " ");
         assert!(!is_list_item("2026 was a year"));
         assert!(is_list_item("10) ten"));
+    }
+}
+
+#[cfg(test)]
+mod paragraph_tests {
+    use super::paragraphs;
+
+    #[test]
+    fn paragraphs_split_on_blank_lines() {
+        assert_eq!(paragraphs("One.\n\nTwo.\n\n\nThree."), vec!["One.", "Two.", "Three."]);
+        assert_eq!(paragraphs("A list:\n1. a\n2. b"), vec!["A list:\n1. a\n2. b"]);
+        assert_eq!(paragraphs("plain"), vec!["plain"]);
     }
 }
