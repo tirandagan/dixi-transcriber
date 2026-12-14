@@ -106,7 +106,7 @@ impl Store {
         }
         let line = serde_json::to_string(&entry).map_err(|e| e.to_string())?;
         let path = self.file("history.jsonl");
-        let needs_newline = fs::read(&path).map(|b| b.last().is_some_and(|c| *c != b'\n')).unwrap_or(false);
+        let needs_newline = ends_without_newline(&path);
         let out = format!("{}{line}\n", if needs_newline { "\n" } else { "" });
         let mut f = OpenOptions::new().create(true).append(true).open(&path).map_err(|e| format!("history.jsonl: {e}"))?;
         // One write per line: a reader never sees half an entry.
@@ -327,6 +327,16 @@ impl Store {
 
 const KEEP_HEADER: &str = "# Edits you rejected from the Board (\"That edit was wrong\"): heard -> written.\n\
 # The cleanup is asked to leave these words as spoken. Dixi keeps the latest 30.\n";
+
+/// The file's last byte is not a line break (a line cut short by a crash). Reads only that byte:
+/// history grows with every dictation.
+fn ends_without_newline(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut last = [0u8; 1];
+    fs::File::open(path)
+        .and_then(|mut f| f.seek(SeekFrom::End(-1)).and_then(|_| f.read_exact(&mut last)))
+        .is_ok_and(|()| last[0] != b'\n')
+}
 
 /// Write to a temp file beside `path`, flush it to disk, then rename over `path`: a crash leaves
 /// either the old file or the new one, never half of each.
