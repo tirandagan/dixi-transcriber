@@ -200,7 +200,7 @@ fn fallback_hint(why: &str) -> &'static str {
         "cleanup model not loaded" => "the cleanup model isn't loaded",
         "engine restarted" => "the speech engine restarted",
         "truncated" => "too long to tidy in one go",
-        "empty" | "runaway" | "duplicated" => "the tidied version didn't match what you said",
+        "empty" | "runaway" | "duplicated" | "repeated-context" => "the tidied version didn't match what you said",
         w if w.starts_with("error") => "cleanup ran into an error",
         _ => "without cleanup",
     }
@@ -1384,6 +1384,7 @@ mod tests {
             ("runaway", "the tidied version didn't match what you said"),
             ("duplicated", "the tidied version didn't match what you said"),
             ("empty", "the tidied version didn't match what you said"),
+            ("repeated-context", "the tidied version didn't match what you said"),
             ("error: decode failed", "cleanup ran into an error"),
             ("something new", "without cleanup"),
         ] {

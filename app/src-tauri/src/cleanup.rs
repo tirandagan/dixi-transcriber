@@ -244,7 +244,8 @@ pub fn repeats_context(previous: &str, raw: &str, out: &str) -> bool {
 pub fn cut_repeat(previous: &str, raw: &str, out: &str) -> Option<String> {
     let starts: Vec<usize> = WORDS.find_iter(out).map(|m| m.start()).collect();
     let at = repeat_at(previous, raw, &words(out))?;
-    let kept = out[..starts[at]].trim_end();
+    // `words` lower-cases first; should that ever split words differently, keep the output whole
+    let kept = out[..*starts.get(at)?].trim_end();
     (!words(kept).is_empty()).then(|| kept.to_string())
 }
 
