@@ -170,6 +170,9 @@
 <style>
   :global(html), :global(body) {
     background: transparent;
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
   }
   /* The window is transparent and borderless: this frame is the dialog, with its own corners
      and a two-layer shadow (a soft drop below, a hairline highlight on the edge). */
@@ -177,7 +180,7 @@
     position: fixed;
     inset: 28px;
     display: grid;
-    grid-template-rows: 1fr auto;
+    grid-template-rows: minmax(0, 1fr) auto;
     background: var(--board);
     border-radius: 18px;
     box-shadow:
