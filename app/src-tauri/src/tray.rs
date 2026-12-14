@@ -100,6 +100,24 @@ fn truncate(s: &str, n: usize) -> String {
     }
 }
 
+/// "3 edits", "1 edit"; empty for none.
+pub fn edits_label(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        1 => "1 edit".into(),
+        n => format!("{n} edits"),
+    }
+}
+
+/// `Last: "It takes about a minute." · 1 edit`: the suffix says there is something to check.
+fn last_line(text: &str, edits: usize) -> String {
+    let quoted = format!("Last: \"{}\"", truncate(text, LAST_CHARS));
+    match edits {
+        0 => quoted,
+        n => format!("{quoted} · {}", edits_label(n)),
+    }
+}
+
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let shared = app.state::<SharedState>();
     let settings = shared.settings();
@@ -113,12 +131,17 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.append(&MenuItem::with_id(app, "status", status_line(app), false, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     let last_label = match &last {
-        Some(e) => format!("Last: \"{}\"", truncate(&e.text, LAST_CHARS)),
+        Some(e) => last_line(&e.text, e.changes.len()),
         None => "No dictation yet".to_string(),
     };
+    // Enabled only when the spoken version differs from what was pasted (reads corrections.txt,
+    // a few lines, so names stay fixed in what it would paste).
+    let corrections = shared.store.get_corrections().unwrap_or_default();
+    let can_paste_spoken = last.as_ref().is_some_and(|e| crate::commands::spoken_text(e, &corrections).is_some());
     menu.append(&MenuItem::with_id(app, "last", last_label, false, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "correct", "Correct last dictation…", last.is_some(), None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "paste_again", "Paste again", last.is_some(), None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "paste_spoken", "Paste as spoken (no cleanup)", can_paste_spoken, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&CheckMenuItem::with_id(app, "cleanup", "Clean up with AI", true, settings.cleanup, None::<&str>)?)?;
     menu.append(&CheckMenuItem::with_id(app, "mode_hold", "Hold to talk", true, settings.mode == Mode::Hold, None::<&str>)?)?;
@@ -212,6 +235,11 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
                 }
             }
         }
+        "paste_spoken" => {
+            if let Err(err) = crate::commands::paste_spoken(app) {
+                log::error!("paste as spoken: {err}");
+            }
+        }
         "cleanup" => {
             crate::commands::update_settings(app, |s| s.cleanup = !s.cleanup);
         }
@@ -243,4 +271,20 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
     }
     // Check items toggle themselves on click; rebuild so they match the settings.
     refresh(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_line_counts_edits() {
+        assert_eq!(edits_label(0), "");
+        assert_eq!(edits_label(1), "1 edit");
+        assert_eq!(edits_label(3), "3 edits");
+        assert_eq!(last_line("It takes about a minute.", 1), "Last: \"It takes about a minute.\" · 1 edit");
+        assert_eq!(last_line("Hi.", 0), "Last: \"Hi.\"");
+        let long = "word ".repeat(30);
+        assert!(last_line(&long, 2).ends_with("…\" · 2 edits"));
+    }
 }

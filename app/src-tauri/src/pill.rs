@@ -31,6 +31,27 @@ pub fn sync(app: &AppHandle, state: &DictationState) {
     }
 }
 
+/// How long a note (`pill-note`) stays up.
+const NOTE_FOR: std::time::Duration = std::time::Duration::from_millis(1600);
+
+/// Shows the pill for a short note outside a dictation (the route shows the `pill-note` text),
+/// then hides it unless a dictation has started meanwhile.
+pub fn flash(app: &AppHandle) {
+    let Some(win) = app.get_webview_window(LABEL) else { return };
+    let shared = app.state::<SharedState>().inner().clone();
+    if !shared.settings().pill || matches!(shared.state(), DictationState::Recording { .. } | DictationState::Transcribing) {
+        return;
+    }
+    place(app, &win);
+    show_without_focus(&win);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(NOTE_FOR);
+        let state = app.state::<SharedState>().state();
+        sync(&app, &state);
+    });
+}
+
 fn place(app: &AppHandle, win: &tauri::WebviewWindow) {
     let cursor = app.cursor_position().ok();
     let monitors = app.available_monitors().unwrap_or_default();

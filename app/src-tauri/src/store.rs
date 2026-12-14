@@ -1,4 +1,6 @@
-//! All file I/O under `~/voice-dictate/`: history.jsonl, dictionary.txt, corrections.txt, cleanup_prompt.md.
+//! All file I/O under `~/voice-dictate/`: history.jsonl, dictionary.txt, corrections.txt, keep.txt,
+//! cleanup_prompt.md. Rule files are rewritten whole through `write_atomic` (temp file + rename);
+//! history lines are appended with one write each.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -26,6 +28,40 @@ pub struct HistoryEntry {
     pub corrected: Option<String>,
     pub corrections: Option<Vec<String>>,
     pub terms: Option<Vec<String>>,
+    /// Learn entries that took a rule back: correction pairs removed, as "wrong -> right".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed: Option<Vec<String>>,
+    /// Learn entries: edits the user rejected, recorded as "heard -> written" ("for -> " for a
+    /// removed word); the prompt asks the model to leave these words as spoken.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept: Option<Vec<String>>,
+    /// Learn entries: rejected edits the user forgot again (taken off `keep.txt`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unkept: Option<Vec<String>>,
+}
+
+/// The most rejected edits kept in `keep.txt` (and so in the prompt); the oldest drop off.
+pub const MAX_KEPT: usize = 30;
+
+/// "heard -> written" for a kept (rejected) edit; either side may be empty, not both.
+pub fn kept_line(from: &str, to: &str) -> String {
+    format!("{} -> {}", from.trim(), to.trim()).trim().to_string()
+}
+
+/// `keep.txt`: one "heard -> written" per line, `#` comments; unlike corrections either side may
+/// be empty (a dropped word, an added one).
+pub fn parse_kept(text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("");
+        let Some((from, to)) = line.split_once("->") else { continue };
+        let pair = (from.trim().to_string(), to.trim().to_string());
+        if (pair.0.is_empty() && pair.1.is_empty()) || out.contains(&pair) {
+            continue;
+        }
+        out.push(pair);
+    }
+    out
 }
 
 /// Lines written by the Python server have no id; they get a stable one from their line number.
@@ -68,11 +104,10 @@ impl Store {
         let line = serde_json::to_string(&entry).map_err(|e| e.to_string())?;
         let path = self.file("history.jsonl");
         let needs_newline = fs::read(&path).map(|b| b.last().is_some_and(|c| *c != b'\n')).unwrap_or(false);
-        let mut f = OpenOptions::new().create(true).append(true).open(&path).map_err(|e| e.to_string())?;
-        if needs_newline {
-            writeln!(f).map_err(|e| e.to_string())?;
-        }
-        writeln!(f, "{line}").map_err(|e| e.to_string())
+        let out = format!("{}{line}\n", if needs_newline { "\n" } else { "" });
+        let mut f = OpenOptions::new().create(true).append(true).open(&path).map_err(|e| format!("history.jsonl: {e}"))?;
+        // One write per line: a reader never sees half an entry.
+        f.write_all(out.as_bytes()).map_err(|e| format!("history.jsonl: {e}"))
     }
 
     fn read_history(&self) -> Vec<HistoryEntry> {
@@ -104,28 +139,48 @@ impl Store {
 
     /// Mark one entry acknowledged (rewrites the file; legacy lines get their id written in).
     pub fn acknowledge(&self, id: &str) -> Result<(), String> {
+        self.update_history(id, |v| v["acknowledged"] = serde_json::Value::Bool(true))
+    }
+
+    /// The last dictation was pasted again as spoken: the line now says what was pasted, with
+    /// `mode: "raw"` and `fallback: "user"` (the user rejected the cleanup).
+    pub fn mark_spoken(&self, id: &str, text: &str, changes: &[Change]) -> Result<HistoryEntry, String> {
+        let changes = serde_json::to_value(changes).map_err(|e| e.to_string())?;
+        self.update_history(id, |v| {
+            v["text"] = serde_json::Value::String(text.to_string());
+            v["mode"] = serde_json::Value::String("raw".into());
+            v["fallback"] = serde_json::Value::String("user".into());
+            v["acknowledged"] = serde_json::Value::Bool(true);
+            v["changes"] = changes;
+        })?;
+        self.get_history(id).ok_or_else(|| format!("no history entry {id}"))
+    }
+
+    /// Edit one line of history.jsonl in place (atomic rewrite); legacy lines get their id written in.
+    fn update_history(&self, id: &str, edit: impl FnOnce(&mut serde_json::Value)) -> Result<(), String> {
         let path = self.file("history.jsonl");
-        let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let text = fs::read_to_string(&path).map_err(|e| format!("history.jsonl: {e}"))?;
         let legacy_line: Option<usize> = id.strip_prefix(LEGACY_PREFIX).and_then(|n| n.parse().ok());
-        let mut found = false;
+        let mut edit = Some(edit);
         let mut out = String::with_capacity(text.len() + 64);
         for (i, line) in text.lines().enumerate() {
             let mut replaced = None;
-            if !found {
+            if edit.is_some() {
                 if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(line) {
                     let line_id = v.get("id").and_then(|x| x.as_str()).unwrap_or("");
                     if line_id == id || (line_id.is_empty() && legacy_line == Some(i)) {
                         v["id"] = serde_json::Value::String(id.to_string());
-                        v["acknowledged"] = serde_json::Value::Bool(true);
+                        if let Some(f) = edit.take() {
+                            f(&mut v);
+                        }
                         replaced = Some(serde_json::to_string(&v).map_err(|e| e.to_string())?);
-                        found = true;
                     }
                 }
             }
             out.push_str(replaced.as_deref().unwrap_or(line));
             out.push('\n');
         }
-        if !found {
+        if edit.is_some() {
             return Err(format!("no history entry {id}"));
         }
         write_atomic(&path, &out)
@@ -163,6 +218,78 @@ impl Store {
         append_unique(&self.file("corrections.txt"), &lines)
     }
 
+    /// Take one pair out of corrections.txt; every other line, comments included, stays as it was.
+    /// Returns false when the pair was not there.
+    pub fn remove_correction(&self, wrong: &str, right: &str) -> Result<bool, String> {
+        let target = (wrong.trim().to_string(), right.trim().to_string());
+        self.remove_lines("corrections.txt", |line| parse_corrections(line).first() == Some(&target))
+    }
+
+    // --- rejected edits (keep.txt) ----------------------------------------------------------------
+
+    pub fn get_kept(&self) -> Result<Vec<(String, String)>, String> {
+        Ok(parse_kept(&fs::read_to_string(self.file("keep.txt")).unwrap_or_default()))
+    }
+
+    /// Record a rejected edit; returns false when it was already there. Holds at most `MAX_KEPT`
+    /// (the oldest go first).
+    pub fn add_kept(&self, from: &str, to: &str) -> Result<bool, String> {
+        let pair = (from.trim().to_string(), to.trim().to_string());
+        if pair.0.is_empty() && pair.1.is_empty() {
+            return Err("nothing to keep: the edit is empty".into());
+        }
+        let mut kept = self.get_kept()?;
+        if kept.contains(&pair) {
+            return Ok(false);
+        }
+        kept.push(pair);
+        let skip = kept.len().saturating_sub(MAX_KEPT);
+        let lines: Vec<String> = kept[skip..].iter().map(|(f, t)| kept_line(f, t)).collect();
+        self.write_with_header("keep.txt", KEEP_HEADER, &lines)?;
+        Ok(true)
+    }
+
+    pub fn remove_kept(&self, from: &str, to: &str) -> Result<bool, String> {
+        let target = (from.trim().to_string(), to.trim().to_string());
+        self.remove_lines("keep.txt", |line| parse_kept(line).first() == Some(&target))
+    }
+
+    /// Rewrite a rule file without the lines `matches` picks; false when none matched.
+    fn remove_lines(&self, name: &str, matches: impl Fn(&str) -> bool) -> Result<bool, String> {
+        let path = self.file(name);
+        let old = match fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(format!("{name}: {e}")),
+        };
+        let kept: Vec<&str> = old.lines().filter(|l| !matches(l)).collect();
+        if kept.len() == old.lines().count() {
+            return Ok(false);
+        }
+        let mut out = kept.join("\n");
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        write_atomic(&path, &out)?;
+        Ok(true)
+    }
+
+    /// Write `lines` under the file's existing leading comment block, or under `header` when the
+    /// file has none.
+    fn write_with_header(&self, name: &str, header: &str, lines: &[String]) -> Result<(), String> {
+        let old = fs::read_to_string(self.file(name)).unwrap_or_default();
+        if old.trim_start().starts_with('#') {
+            return self.rewrite_keeping_header(name, lines);
+        }
+        fs::create_dir_all(&self.data_dir).map_err(|e| format!("{name}: {e}"))?;
+        let mut out = header.to_string();
+        for l in lines {
+            out.push_str(l);
+            out.push('\n');
+        }
+        write_atomic(&self.file(name), &out)
+    }
+
     /// Keep the leading `#` comment block of the file, replace everything after it.
     fn rewrite_keeping_header(&self, name: &str, lines: &[String]) -> Result<(), String> {
         fs::create_dir_all(&self.data_dir).map_err(|e| e.to_string())?;
@@ -195,10 +322,17 @@ impl Store {
     }
 }
 
+const KEEP_HEADER: &str = "# Edits you rejected from the Board (\"That edit was wrong\"): heard -> written.\n\
+# The cleanup is asked to leave these words as spoken. Dixi keeps the latest 30.\n";
+
+/// Write to a temp file beside `path`, flush it to disk, then rename over `path`: a crash leaves
+/// either the old file or the new one, never half of each.
 fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
     let tmp = path.with_extension("tmp~");
-    fs::write(&tmp, content).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, path).map_err(|e| e.to_string())
+    let mut f = fs::File::create(&tmp).map_err(|e| format!("{name}: {e}"))?;
+    f.write_all(content.as_bytes()).and_then(|()| f.sync_all()).map_err(|e| format!("{name}: {e}"))?;
+    fs::rename(&tmp, path).map_err(|e| format!("{name}: {e}"))
 }
 
 /// Append lines not already present (comments ignored). Returns what was added.
@@ -217,9 +351,8 @@ fn append_unique(path: &Path, lines: &[String]) -> Result<Vec<String>, String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let mut f = OpenOptions::new().create(true).append(true).open(path).map_err(|e| e.to_string())?;
     let sep = if !old.is_empty() && !old.ends_with('\n') { "\n" } else { "" };
-    write!(f, "{sep}{}\n", new.join("\n")).map_err(|e| e.to_string())?;
+    write_atomic(path, &format!("{old}{sep}{}\n", new.join("\n")))?;
     Ok(new)
 }
 
@@ -279,6 +412,75 @@ mod tests {
         assert!(s.add_dictionary(&["Claude".into()]).unwrap().is_empty());
         assert_eq!(s.get_dictionary().unwrap(), vec!["Claude"]);
         assert!(s.get_prompt().unwrap().starts_with("You are a transcript cleanup engine"));
+        fs::remove_dir_all(s.data_dir()).unwrap();
+    }
+
+    #[test]
+    fn remove_correction_keeps_other_lines_and_comments() {
+        let s = tmp("unlearn");
+        fs::write(s.file("corrections.txt"), "# header\nOkay -> Ok\n# a note\nTyrone the Gun -> Tiran Dagan # learned\nherder -> Herdr").unwrap();
+        assert!(s.remove_correction(" Tyrone the Gun", "Tiran Dagan ").unwrap());
+        assert_eq!(fs::read_to_string(s.file("corrections.txt")).unwrap(), "# header\nOkay -> Ok\n# a note\nherder -> Herdr\n");
+        assert!(!s.remove_correction("Tyrone the Gun", "Tiran Dagan").unwrap());
+        // Case matters: "okay -> Ok" is not the listed pair.
+        assert!(!s.remove_correction("okay", "Ok").unwrap());
+        assert!(!s.file("corrections.tmp~").exists());
+        let empty = tmp("unlearn-missing");
+        assert!(!empty.remove_correction("a", "b").unwrap());
+        fs::remove_dir_all(s.data_dir()).unwrap();
+        fs::remove_dir_all(empty.data_dir()).unwrap();
+    }
+
+    #[test]
+    fn kept_edits_are_bounded_and_removable() {
+        let s = tmp("kept");
+        assert!(s.add_kept("for", "").unwrap());
+        assert!(!s.add_kept(" for ", "").unwrap());
+        assert!(s.add_kept("Tyrone", "Tiran").unwrap());
+        assert!(s.add_kept("", "please").unwrap());
+        assert!(s.add_kept("", "").is_err());
+        assert_eq!(
+            s.get_kept().unwrap(),
+            vec![("for".to_string(), String::new()), ("Tyrone".into(), "Tiran".into()), (String::new(), "please".into())]
+        );
+        let text = fs::read_to_string(s.file("keep.txt")).unwrap();
+        assert!(text.starts_with("# Edits you rejected"), "{text}");
+        assert!(text.contains("\nfor ->\n") && text.contains("\n-> please\n"), "{text}");
+        assert!(s.remove_kept("Tyrone", "Tiran").unwrap());
+        assert!(!s.remove_kept("Tyrone", "Tiran").unwrap());
+        assert_eq!(s.get_kept().unwrap().len(), 2);
+        for i in 0..MAX_KEPT + 5 {
+            s.add_kept(&format!("w{i}"), "").unwrap();
+        }
+        let kept = s.get_kept().unwrap();
+        assert_eq!(kept.len(), MAX_KEPT);
+        assert_eq!(kept.last().unwrap().0, format!("w{}", MAX_KEPT + 4));
+        assert!(fs::read_to_string(s.file("keep.txt")).unwrap().starts_with("# Edits you rejected"));
+        fs::remove_dir_all(s.data_dir()).unwrap();
+    }
+
+    #[test]
+    fn parses_kept_lines() {
+        assert_eq!(
+            parse_kept("# c\nfor ->\n-> so\n->\nno arrow\nTyrone -> Tiran # why\nfor ->"),
+            vec![("for".into(), String::new()), (String::new(), "so".into()), ("Tyrone".into(), "Tiran".into())]
+        );
+        assert_eq!(kept_line(" for ", ""), "for ->");
+        assert_eq!(kept_line("", "so"), "-> so");
+    }
+
+    #[test]
+    fn mark_spoken_rewrites_the_line() {
+        let s = tmp("spoken");
+        s.append_history(&HistoryEntry { id: "A".into(), raw: "fix it once and for all".into(), text: "Fix it once and all.".into(), mode: "clean".into(), ..Default::default() }).unwrap();
+        s.append_history(&HistoryEntry { id: "B".into(), raw: "b".into(), text: "B.".into(), mode: "clean".into(), ..Default::default() }).unwrap();
+        let e = s.mark_spoken("A", "fix it once and for all", &[]).unwrap();
+        assert_eq!((e.text.as_str(), e.mode.as_str(), e.fallback.as_deref(), e.acknowledged), ("fix it once and for all", "raw", Some("user"), true));
+        assert_eq!(s.get_history("B").unwrap().text, "B.");
+        assert!(s.mark_spoken("nope", "x", &[]).is_err());
+        // New optional fields stay off ordinary lines.
+        let text = fs::read_to_string(s.file("history.jsonl")).unwrap();
+        assert!(!text.contains("removed") && !text.contains("kept"), "{text}");
         fs::remove_dir_all(s.data_dir()).unwrap();
     }
 }
