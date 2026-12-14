@@ -10,6 +10,7 @@
     ["/words", "Words"],
     ["/rules", "Rules"],
     ["/settings", "Settings"],
+    ["/about", "About"],
   ] as const;
 
   const bare = $derived(page.url.pathname.startsWith("/pill") || page.url.pathname.startsWith("/onboarding"));

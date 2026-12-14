@@ -132,6 +132,12 @@ impl Machine {
     }
 
     fn feed(&mut self, key: Key, down: bool) -> Fed {
+        // Modifiers (fn included) arrive through flagsChanged and never auto-repeat, so a second
+        // Down without its Up means the Up was lost: the tray menu's tracking loop swallows one,
+        // and the next real press would then be dropped as a repeat. Release it first.
+        if down && is_modifier_like(key) && self.pressed.contains(&key) {
+            let _ = self.feed(key, false);
+        }
         let repeat = down && !self.pressed.insert(key);
         if !down {
             self.pressed.remove(&key);
@@ -593,7 +599,8 @@ mod tests {
     fn fn_alone() {
         let mut m = Machine::new(&Hotkey::bare("fn"));
         assert_eq!(m.feed(Key::Function, true), ev(Down));
-        assert_eq!(m.feed(Key::Function, true), Fed::Nothing); // auto-repeat
+        // A second Down means the Up was lost (modifiers never repeat): it counts as a new press.
+        assert_eq!(m.feed(Key::Function, true), ev(Down));
         assert_eq!(m.feed(Key::KeyA, true), ev(Other));
         assert_eq!(m.feed(Key::KeyA, false), Fed::Nothing);
         assert_eq!(m.feed(Key::Function, false), ev(Up));

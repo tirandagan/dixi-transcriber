@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::audio::Recorder;
 use crate::cues::Cues;
+use crate::quiet::Quiet;
 use crate::engine::{EngineHandle, EngineMsg, Outcome};
 use crate::hotkey::{HotkeyHandle, KeyEvent};
 use crate::models::ModelStatus;
@@ -71,7 +72,9 @@ impl From<&DictationState> for StatePayload {
 
 /// Messages into the state loop.
 pub enum Msg {
-    Key(KeyEvent),
+    /// A hotkey event and when the tap saw it. The loop blocks while a dictation is transcribed,
+    /// so a press queued behind it is judged by its own time, not by when it is read.
+    Key(KeyEvent, Instant),
     SetPaused(bool),
     /// Record 4 s, transcribe, do not paste.
     TestRecording(oneshot::Sender<Result<Outcome, String>>),
@@ -152,6 +155,7 @@ struct Loop {
     rx: Receiver<Msg>,
     recorder: Recorder,
     cues: Cues,
+    quiet: Quiet,
     /// When the current Pasted/Error state should fall back to Idle.
     expires: Option<Instant>,
     /// A test recording in progress: stop at the deadline and answer here.
@@ -160,7 +164,7 @@ struct Loop {
 
 impl Loop {
     fn new(app: AppHandle, rx: Receiver<Msg>) -> Self {
-        Loop { app, rx, recorder: Recorder::new(), cues: Cues::new(), expires: None, test: None }
+        Loop { app, rx, recorder: Recorder::new(), cues: Cues::new(), quiet: Quiet::default(), expires: None, test: None }
     }
 
     fn shared(&self) -> SharedState {
@@ -205,7 +209,7 @@ impl Loop {
 
     fn handle(&mut self, msg: Msg) {
         match msg {
-            Msg::Key(ev) => self.key(ev),
+            Msg::Key(ev, at) => self.key(ev, at),
             Msg::SetPaused(true) => {
                 if let DictationState::Recording { .. } = self.shared().state() {
                     self.cancel();
@@ -222,7 +226,7 @@ impl Loop {
                     let _ = reply.send(Err("busy: a dictation is in progress".into()));
                     return;
                 }
-                if self.start() {
+                if self.start(Instant::now()) {
                     self.test = Some((Instant::now() + TEST_SECONDS, reply));
                 } else {
                     let _ = reply.send(Err("could not open the microphone".into()));
@@ -231,7 +235,7 @@ impl Loop {
         }
     }
 
-    fn key(&mut self, ev: KeyEvent) {
+    fn key(&mut self, ev: KeyEvent, at: Instant) {
         if self.test.is_some() {
             return;
         }
@@ -241,7 +245,7 @@ impl Loop {
             (DictationState::Paused | DictationState::Transcribing, _) => {}
             (DictationState::Recording { .. }, KeyEvent::Escape) => self.cancel(),
             (DictationState::Recording { since }, KeyEvent::Up) if mode == Mode::Hold => {
-                if since.elapsed() < MIN_HOLD {
+                if at.saturating_duration_since(*since) < MIN_HOLD {
                     self.cancel();
                 } else {
                     self.finish();
@@ -249,26 +253,29 @@ impl Loop {
             }
             (DictationState::Recording { .. }, KeyEvent::Other) if mode == Mode::Hold => self.cancel(),
             (DictationState::Recording { since }, KeyEvent::Down) if mode == Mode::Toggle => {
-                if since.elapsed() >= MIN_HOLD {
+                if at.saturating_duration_since(*since) >= MIN_HOLD {
                     self.finish();
                 }
             }
             (DictationState::Recording { .. }, _) => {}
             (_, KeyEvent::Down) => {
-                self.start();
+                self.start(at);
             }
             _ => {}
         }
     }
 
-    fn start(&mut self) -> bool {
+    fn start(&mut self, at: Instant) -> bool {
         let settings = self.shared().settings();
         match self.recorder.start() {
             Ok(()) => {
                 if settings.cues {
                     self.cues.start();
                 }
-                self.set(DictationState::Recording { since: Instant::now() });
+                if settings.quiet_others {
+                    self.quiet.hush();
+                }
+                self.set(DictationState::Recording { since: at });
                 true
             }
             Err(e) => {
@@ -280,6 +287,7 @@ impl Loop {
 
     fn cancel(&mut self) {
         let _ = self.recorder.stop();
+        self.quiet.restore();
         if let Some((_, reply)) = self.test.take() {
             let _ = reply.send(Err("cancelled".into()));
         }
@@ -305,6 +313,7 @@ impl Loop {
 
     fn finish(&mut self) {
         let settings = self.shared().settings();
+        self.quiet.restore();
         if settings.cues {
             self.cues.stop();
         }

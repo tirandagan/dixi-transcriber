@@ -4,6 +4,7 @@ pub mod audio;
 pub mod cleanup;
 pub mod commands;
 pub mod cues;
+mod quiet;
 pub mod engine;
 pub mod hotkey;
 pub mod llm;
@@ -34,9 +35,9 @@ fn handle_args(app: &AppHandle, args: &[String]) {
     if let Some(ms) = args.iter().position(|a| a == "--press").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<u64>().ok()) {
         let tx = app.state::<SharedState>().tx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(Msg::Key(hotkey::KeyEvent::Down));
+            let _ = tx.send(Msg::Key(hotkey::KeyEvent::Down, std::time::Instant::now()));
             std::thread::sleep(std::time::Duration::from_millis(ms));
-            let _ = tx.send(Msg::Key(hotkey::KeyEvent::Up));
+            let _ = tx.send(Msg::Key(hotkey::KeyEvent::Up, std::time::Instant::now()));
         });
         return;
     }
@@ -146,7 +147,7 @@ pub fn run() {
             *shared.hotkey.lock().unwrap() = Some(hotkey::start_hotkey_listener(initial.hotkey.clone(), key_tx));
             std::thread::spawn(move || {
                 for ev in key_rx {
-                    if msg_tx.send(Msg::Key(ev)).is_err() {
+                    if msg_tx.send(Msg::Key(ev, std::time::Instant::now())).is_err() {
                         break;
                     }
                 }

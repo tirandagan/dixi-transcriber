@@ -15,6 +15,7 @@ export interface Settings {
   hotkey: Hotkey;
   mode: Mode;
   cues: boolean;
+  quiet_others: boolean;
   language: string;
   cleanup: boolean;
   transcript_style: Style;

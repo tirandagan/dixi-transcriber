@@ -1,0 +1,196 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+
+  let version = $state("");
+
+  onMount(async () => {
+    try {
+      const { getVersion } = await import("@tauri-apps/api/app");
+      version = await getVersion();
+    } catch {
+      version = "dev";
+    }
+  });
+
+  async function open(url: string): Promise<void> {
+    try {
+      const { openUrl } = await import("@tauri-apps/plugin-opener");
+      await openUrl(url);
+    } catch {
+      window.open(url, "_blank", "noopener");
+    }
+  }
+
+  type Credit = { name: string; role: string; license: string; url: string };
+
+  const MODELS: Credit[] = [
+    { name: "Cohere Transcribe 2 Nano", role: "Speech to text. GGUF build by handy-computer.", license: "See model card", url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf" },
+    { name: "Qwen3-4B-Instruct-2507", role: "Transcript cleanup. GGUF build by Unsloth.", license: "Apache-2.0", url: "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF" },
+  ];
+
+  const ENGINES: Credit[] = [
+    { name: "transcribe.cpp", role: "Runs the speech model (transcribe-cpp crate).", license: "MIT", url: "https://github.com/handy-computer/transcribe.cpp" },
+    { name: "llama.cpp and ggml", role: "Runs the cleanup model (llama-cpp-2 crate).", license: "MIT", url: "https://github.com/ggml-org/llama.cpp" },
+    { name: "OpenWhispr", role: "Ideas for the cleanup prompt and tone.", license: "MIT", url: "https://github.com/OpenWhispr/openwhispr" },
+  ];
+
+  const RUST: Credit[] = [
+    { name: "Tauri", role: "App shell, tray, windows; plus the autostart, opener and single-instance plugins.", license: "MIT or Apache-2.0", url: "https://github.com/tauri-apps/tauri" },
+    { name: "rdev", role: "Global hotkey listener.", license: "MIT", url: "https://github.com/Narsil/rdev" },
+    { name: "enigo", role: "Pastes into the focused app.", license: "MIT", url: "https://github.com/enigo-rs/enigo" },
+    { name: "arboard", role: "Clipboard.", license: "MIT or Apache-2.0", url: "https://github.com/1Password/arboard" },
+    { name: "cpal", role: "Microphone capture.", license: "Apache-2.0", url: "https://github.com/RustAudio/cpal" },
+    { name: "rubato", role: "Resampling to 16 kHz.", license: "MIT or Apache-2.0", url: "https://github.com/HEnquist/rubato" },
+    { name: "rodio", role: "Start and stop cues.", license: "MIT or Apache-2.0", url: "https://github.com/RustAudio/rodio" },
+    { name: "hound", role: "WAV files.", license: "Apache-2.0", url: "https://github.com/ruuda/hound" },
+    { name: "similar", role: "Diffs for learning corrections.", license: "Apache-2.0", url: "https://github.com/mitsuhiko/similar" },
+    { name: "reqwest", role: "Model downloads.", license: "MIT or Apache-2.0", url: "https://github.com/seanmonstar/reqwest" },
+    { name: "serde, serde_json, toml", role: "Settings and history.", license: "MIT or Apache-2.0", url: "https://github.com/serde-rs/serde" },
+    { name: "regex, chrono, ulid, dirs, log, oneshot", role: "Small helpers.", license: "MIT or Apache-2.0", url: "https://crates.io" },
+    { name: "objc2 (AppKit, AVFoundation), core-foundation", role: "macOS permissions and windows.", license: "MIT or Apache-2.0 or Zlib", url: "https://github.com/madsmtm/objc2" },
+  ];
+
+  const WEB: Credit[] = [
+    { name: "Svelte and SvelteKit", role: "The screens.", license: "MIT", url: "https://github.com/sveltejs/svelte" },
+    { name: "Vite", role: "Builds the screens.", license: "MIT", url: "https://github.com/vitejs/vite" },
+    { name: "marked", role: "Renders the rules editor preview.", license: "MIT", url: "https://github.com/markedjs/marked" },
+    { name: "DOMPurify", role: "Keeps that preview safe.", license: "Apache-2.0 or MPL-2.0", url: "https://github.com/cure53/DOMPurify" },
+    { name: "Space Grotesk, Inter, JetBrains Mono", role: "Typefaces.", license: "SIL Open Font License", url: "https://fonts.google.com" },
+  ];
+
+  const GROUPS: [string, Credit[]][] = [
+    ["Models", MODELS],
+    ["Inference engines", ENGINES],
+    ["Rust crates", RUST],
+    ["Interface", WEB],
+  ];
+</script>
+
+<svelte:head><title>About · Dixi</title></svelte:head>
+
+<div class="page">
+  <section class="hero">
+    <p class="kicker">Push-to-talk dictation, all on this machine</p>
+    <h1>Dixi <span class="ver">{version}</span></h1>
+    <p class="lede">
+      Made by <button class="link" onclick={() => open("https://github.com/tirandagan")}>Tiran Dagan</button>.
+      Open source under the MIT license; the code, the issues and the releases live at
+      <button class="link" onclick={() => open("https://github.com/tirandagan/dixi-transcriber")}>github.com/tirandagan/dixi-transcriber</button>.
+    </p>
+    <p class="why">Nothing you say leaves your computer. Both models run locally, and there is no account, no server and no telemetry.</p>
+  </section>
+
+  {#each GROUPS as [title, items]}
+    <section class="panel" aria-labelledby={"g-" + title}>
+      <h2 id={"g-" + title}>{title}</h2>
+      <ul class="credits">
+        {#each items as c}
+          <li>
+            <button class="link name" onclick={() => open(c.url)}>{c.name}</button>
+            <span class="role">{c.role}</span>
+            <span class="lic">{c.license}</span>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/each}
+
+  <p class="foot">Thank you to everyone who maintains these projects. If Dixi helps you, a star on GitHub helps others find it.</p>
+</div>
+
+<style>
+  .page {
+    padding: 28px var(--gutter) 40px;
+    display: grid;
+    gap: 20px;
+    max-width: 820px;
+  }
+  .hero {
+    padding: 8px 0 4px;
+  }
+  .kicker {
+    font: 500 11px/1 var(--mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--hot);
+  }
+  h1 {
+    margin-top: 10px;
+    font: 700 34px/1.1 var(--display);
+    letter-spacing: -0.03em;
+  }
+  .ver {
+    margin-left: 10px;
+    font: 500 13px/1 var(--mono);
+    color: var(--muted);
+    vertical-align: middle;
+  }
+  .lede {
+    margin-top: 12px;
+    max-width: 62ch;
+    font-size: 15px;
+    line-height: 1.55;
+  }
+  .why {
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 13px;
+    max-width: 62ch;
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 18px 24px;
+  }
+  h2 {
+    font: 600 16px/1.3 var(--sans);
+  }
+  .credits {
+    list-style: none;
+    margin-top: 10px;
+  }
+  .credits li {
+    display: grid;
+    grid-template-columns: minmax(170px, 1fr) 2fr auto;
+    gap: 16px;
+    align-items: baseline;
+    padding: 9px 0;
+    border-bottom: 1px dashed var(--line-strong);
+    font-size: 13px;
+  }
+  .credits li:last-child {
+    border-bottom: 0;
+  }
+  .role {
+    color: var(--muted);
+  }
+  .lic {
+    font: 500 11px/1.4 var(--mono);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .link {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    color: var(--text);
+    text-decoration: underline;
+    text-decoration-color: var(--line-strong);
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .link:hover {
+    color: var(--hot);
+    text-decoration-color: var(--hot);
+  }
+  .name {
+    font-weight: 600;
+    text-align: left;
+  }
+  .foot {
+    color: var(--muted);
+    font-size: 13px;
+  }
+</style>

@@ -43,16 +43,36 @@
     }
   }
 
+  const TEST_MS = 4000;
+  let testPct = $state(0);
+  let testLeft = $state(0);
+  let testPhase = $state<"idle" | "recording" | "transcribing">("idle");
+
   async function test() {
     testing = true;
     outcome = null;
     testError = "";
+    testPhase = "recording";
+    testPct = 0;
+    testLeft = TEST_MS / 1000;
+    const began = performance.now();
+    const tick = window.setInterval(() => {
+      const gone = Math.min(performance.now() - began, TEST_MS);
+      testPct = (gone / TEST_MS) * 100;
+      testLeft = Math.max(0, (TEST_MS - gone) / 1000);
+      if (gone >= TEST_MS) {
+        testPhase = "transcribing";
+        window.clearInterval(tick);
+      }
+    }, 50);
     try {
       outcome = await api.test_recording();
     } catch (e) {
       testError = `The test failed: ${e}. Check the microphone permission below.`;
     } finally {
+      window.clearInterval(tick);
       testing = false;
+      testPhase = "idle";
     }
   }
 
@@ -118,6 +138,10 @@
               <Switch label="Sound cues" bind:checked={s.cues} onchange={() => save("Cues")} />
             </div>
             <div class="row">
+              <div><p class="name">Quiet other audio while dictating</p><p class="why">Mutes the speakers and pauses Music or Spotify while you talk, then puts both back. Turn it off to transcribe what is playing, such as a video or a conference call.</p></div>
+              <Switch label="Quiet other audio" bind:checked={s.quiet_others} onchange={() => save("Quiet other audio")} />
+            </div>
+            <div class="row">
               <div><p class="name">Floating pill</p><p class="why">A small strip at the bottom of the screen while it listens and transcribes.</p></div>
               <Switch label="Floating pill" bind:checked={s.pill} onchange={() => save("Pill")} />
             </div>
@@ -136,6 +160,12 @@
             <button class="btn btn-quiet" onclick={test} disabled={testing}>{testing ? "Recording 4 s… speak now" : "Test microphone"}</button>
           </div>
           <p class="why">Records four seconds, transcribes and cleans them, and shows the result here. Nothing is pasted.</p>
+          {#if testPhase !== "idle"}
+            <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(testPct)} aria-label="Microphone test">
+              <div class="track"><div class="fill" class:busy={testPhase === "transcribing"} style:width="{testPct}%"></div></div>
+              <p class="num">{testPhase === "recording" ? `Speak now · ${testLeft.toFixed(1)} s left` : "Transcribing…"}</p>
+            </div>
+          {/if}
           {#if outcome}
             <dl class="outcome" aria-live="polite">
               <div><dt class="label">Heard</dt><dd class="muted">{outcome.raw || "(silence)"}</dd></div>
@@ -277,6 +307,34 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
+  }
+  .progress {
+    margin-top: 14px;
+    display: grid;
+    gap: 8px;
+  }
+  .track {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--panel-2);
+    overflow: hidden;
+  }
+  .fill {
+    height: 100%;
+    background: var(--rec);
+    border-radius: 3px;
+    transition: width 60ms linear;
+  }
+  .fill.busy {
+    background: var(--hot);
+    animation: pulse 1s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    50% { opacity: 0.45; }
+  }
+  .progress .num {
+    font-size: 12px;
+    color: var(--muted);
   }
   .outcome {
     margin-top: 16px;

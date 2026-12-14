@@ -131,6 +131,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.append(&MenuItem::with_id(app, "words", "Words & corrections", true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "rules", "Rules", true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "about", "About Dixi", true, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     if needs_models {
         menu.append(&MenuItem::with_id(app, "download", "Download models…", true, None::<&str>)?)?;
@@ -228,6 +229,7 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
         "words" => crate::commands::show_main(app, "/words"),
         "rules" => crate::commands::show_main(app, "/rules"),
         "settings" => crate::commands::show_main(app, "/settings"),
+        "about" => crate::commands::show_main(app, "/about"),
         "download" => {
             crate::commands::start_download(app.clone());
             crate::commands::show_main(app, "/settings");

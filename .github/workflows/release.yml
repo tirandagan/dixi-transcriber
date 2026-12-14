@@ -41,7 +41,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-15
+          - platform: macos-26
             args: ""
           - platform: ubuntu-22.04
             args: "--bundles appimage,deb"

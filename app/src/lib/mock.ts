@@ -58,7 +58,7 @@ let prompt = "# Cleanup rules\n\n" + seedPrompt;
 
 const fresh = params.has("fresh");
 let settings: Settings = {
-  hotkey: { key: "fn", modifiers: [], label: "fn" }, mode: "Hold", cues: true, language: "en", cleanup: true, transcript_style: "Clean",
+  hotkey: { key: "fn", modifiers: [], label: "fn" }, mode: "Hold", cues: true, quiet_others: true, language: "en", cleanup: true, transcript_style: "Clean",
   paste: true, pill: true, autostart: true, onboarded: !fresh,
 };
 const GB = 1024 ** 3;

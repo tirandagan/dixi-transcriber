@@ -69,6 +69,9 @@ pub struct Settings {
     pub hotkey: Hotkey,
     pub mode: Mode,
     pub cues: bool,
+    /// Mute the speakers and pause music players while listening, undone afterwards. Off lets the
+    /// microphone pick up a video or a call so it can be transcribed.
+    pub quiet_others: bool,
     pub language: String,
     pub cleanup: bool,
     pub transcript_style: Style,
@@ -84,6 +87,7 @@ impl Default for Settings {
             hotkey: Hotkey::default(),
             mode: Mode::Hold,
             cues: true,
+            quiet_others: true,
             language: "en".into(),
             cleanup: true,
             transcript_style: Style::Clean,
