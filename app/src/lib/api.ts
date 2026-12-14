@@ -73,6 +73,13 @@ export function modelReady(s: ModelStatus): boolean {
   return s === "Present" || s === "Loaded" || s === "Loading";
 }
 
+/** "Metal · Apple M5 Pro", "CUDA · NVIDIA GeForce RTX 4070", "CPU · AMD Ryzen 7"; "—" before a model has loaded. */
+export function backendLabel(r: import("./types").BackendReport | null | undefined): string {
+  if (!r) return "—";
+  const name = { Metal: "Metal", Cuda: "CUDA", Vulkan: "Vulkan", Cpu: "CPU" }[r.backend];
+  return r.device ? `${name} · ${r.device}` : name;
+}
+
 /** "447 MB", "2.9 GB". */
 export function bytesLabel(n: number): string {
   return n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;

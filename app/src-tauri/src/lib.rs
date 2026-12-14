@@ -168,6 +168,8 @@ pub fn run() {
                         match ev {
                             EngineEvent::Asr(s) => m.0 = s,
                             EngineEvent::Llm(s) => m.1 = s,
+                            // the status reads the readout from the engine handle
+                            EngineEvent::Backend(..) => {}
                         }
                     }
                     commands::emit_status(&h);

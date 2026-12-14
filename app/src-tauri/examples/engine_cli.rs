@@ -34,6 +34,7 @@ fn main() -> Result<(), String> {
         match &ev {
             EngineEvent::Asr(s) => asr_done = done(s),
             EngineEvent::Llm(s) => llm_done = done(s),
+            EngineEvent::Backend(..) => {}
         }
     }
 

@@ -14,9 +14,9 @@ use crate::asr::Asr;
 pub use crate::audio::Job;
 use std::collections::HashSet;
 use crate::cleanup::{apply_corrections, apply_soundalikes, build_system_prompt, dictionary_names, learn_pairs, learn_terms, soundex, undo_overreach, EvalCase, EVAL_CASES};
-use crate::llm::Llm;
+use crate::llm::{CtxPolicy, Llm};
 use crate::models::{model_path, model_status, ModelKind, ModelStatus};
-use crate::settings::{Memory, Settings, Style, LIGHT_IDLE};
+use crate::settings::{Gpu, Memory, Settings, Style, LIGHT_IDLE};
 use crate::store::{kept_line, HistoryEntry, Store};
 
 /// Who made an edit: a correction pair, a dictionary spelling, the sound-alike pass (a name that
@@ -142,14 +142,170 @@ pub enum EngineMsg {
     /// first is pasted without cleanup (fallback "cleanup model warming up"), never held back.
     Prewarm,
     /// The helper thread's result (internal).
-    Loaded { llm: Result<Llm, String>, rules: u64 },
+    Loaded { llm: Result<(Llm, Placement), String>, rules: u64, gpu: Gpu },
     /// Free both models (and their Metal buffers) and stop the thread. Call before the process
     /// exits: ggml-metal asserts in its exit-time destructor if a model is still alive.
     Shutdown { reply: oneshot::Sender<()> },
 }
 
 #[derive(Clone, Debug)]
-pub enum EngineEvent { Asr(ModelStatus), Llm(ModelStatus) }
+pub enum EngineEvent {
+    Asr(ModelStatus),
+    Llm(ModelStatus),
+    /// What the models run on, and the device name ("Apple M5 Pro", "NVIDIA GeForce RTX 4070"),
+    /// sent whenever a model load changes it. `EngineHandle::backend` has the reason for a CPU
+    /// fallback.
+    Backend(Backend, String),
+}
+
+/// Where the models run. macOS builds always have Metal; Windows and Linux builds have CUDA or
+/// Vulkan with the `gpu-cuda` or `gpu-vulkan` feature, and the processor otherwise.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend { Metal, Cuda, Vulkan, Cpu }
+
+impl Backend {
+    /// The GPU backend compiled into this build, if any.
+    pub fn built() -> Option<Backend> {
+        if cfg!(target_os = "macos") {
+            Some(Backend::Metal)
+        } else if cfg!(feature = "gpu-cuda") {
+            Some(Backend::Cuda)
+        } else if cfg!(feature = "gpu-vulkan") {
+            Some(Backend::Vulkan)
+        } else {
+            None
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Backend::Metal => "Metal",
+            Backend::Cuda => "CUDA",
+            Backend::Vulkan => "Vulkan",
+            Backend::Cpu => "CPU",
+        }
+    }
+}
+
+/// A CUDA or Vulkan build: the only builds where Settings offers the GPU switch.
+pub fn gpu_build() -> bool {
+    cfg!(any(feature = "gpu-cuda", feature = "gpu-vulkan"))
+}
+
+/// Where one model was loaded, and why it is on the processor when a GPU was wanted.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Placement {
+    pub backend: Backend,
+    /// The device's own name ("Apple M5 Pro", "NVIDIA GeForce RTX 4070", the processor's name).
+    pub device: String,
+    pub fallback: Option<String>,
+}
+
+/// The backends to try for one model, best first. A GPU build tries its GPU and then the
+/// processor, unless the GPU is turned off or the model already fell back once this session
+/// (`stuck`): a GPU that failed once is not retried on every Light-mode reload or engine restart.
+pub fn rungs(built: Option<Backend>, gpu: Gpu, stuck: Option<&str>) -> Vec<Backend> {
+    match (built, gpu, stuck) {
+        (Some(b), Gpu::Auto, None) => vec![b, Backend::Cpu],
+        _ => vec![Backend::Cpu],
+    }
+}
+
+/// Loads with the first rung that works. A rung's error becomes the fallback reason of the one
+/// below it, and so does a GPU load that quietly landed on the processor. All failing is the last
+/// error with the ones before it.
+pub fn load_on_ladder<T>(rungs: &[Backend], mut load: impl FnMut(Backend) -> Result<(T, Placement), String>) -> Result<(T, Placement), String> {
+    let mut failed: Vec<String> = Vec::new();
+    for &on in rungs {
+        match load(on) {
+            Ok((t, mut placed)) => {
+                if !failed.is_empty() {
+                    let mut why = failed.join("; ");
+                    if let Some(f) = placed.fallback.take() {
+                        why = format!("{why}; {f}");
+                    }
+                    placed.fallback = Some(why);
+                }
+                return Ok((t, placed));
+            }
+            Err(e) => {
+                log::warn!("engine: loading on {} failed: {e}", on.label());
+                failed.push(format!("{} failed: {e}", on.label()));
+            }
+        }
+    }
+    Err(if failed.is_empty() { "no backend to load on".to_string() } else { failed.join("; ") })
+}
+
+/// After a load: give a processor placement its reason (GPU off, or the earlier failure) and
+/// remember a new fallback for the rest of the session. A CPU build has nothing to explain.
+pub fn settle(built: Option<Backend>, gpu: Gpu, stuck: &mut Option<String>, placed: &mut Placement) {
+    if placed.backend != Backend::Cpu || built.is_none() {
+        return;
+    }
+    if gpu == Gpu::Off {
+        placed.fallback = Some("GPU turned off in Settings".into());
+    } else if let Some(why) = stuck.as_ref() {
+        placed.fallback = Some(why.clone());
+    } else {
+        let why = placed.fallback.clone().unwrap_or_else(|| "the GPU did not take the model".into());
+        log::warn!("engine: on the CPU for the rest of this session: {why}");
+        placed.fallback = Some(why.clone());
+        *stuck = Some(why);
+    }
+}
+
+/// The readout for `get_status`, About and `--selftest`.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct BackendReport {
+    pub backend: Backend,
+    pub device: String,
+    /// Why a model runs on the processor in a GPU build; also names the other model's device when
+    /// the two differ.
+    pub detail: Option<String>,
+}
+
+/// One readout for both models. If either is on the processor the readout says CPU, with the
+/// reason; None until a model has loaded.
+pub fn report(asr: Option<&Placement>, llm: Option<&Placement>) -> Option<BackendReport> {
+    let placed: Vec<(&str, &Placement)> = [("speech model", asr), ("cleanup model", llm)].into_iter().filter_map(|(n, p)| p.map(|p| (n, p))).collect();
+    let first = placed.first()?.1;
+    let backend = if placed.iter().any(|(_, p)| p.backend == Backend::Cpu) { Backend::Cpu } else { first.backend };
+    let device = placed.iter().find(|(_, p)| p.backend == backend).map_or_else(|| first.device.clone(), |(_, p)| p.device.clone());
+    let reasons: Vec<&str> = placed.iter().filter_map(|(_, p)| p.fallback.as_deref()).collect();
+    let all_same = placed.iter().all(|(_, p)| p.backend == backend) && reasons.len() == placed.len() && reasons.windows(2).all(|w| w[0] == w[1]);
+    let detail = if reasons.is_empty() {
+        None
+    } else if all_same {
+        Some(reasons[0].to_string())
+    } else {
+        let parts: Vec<String> = placed
+            .iter()
+            .filter_map(|(name, p)| match (&p.fallback, p.backend == backend) {
+                (Some(why), _) => Some(format!("{name}: {why}")),
+                (None, false) => Some(format!("{name} on {} · {}", p.backend.label(), p.device)),
+                (None, true) => None,
+            })
+            .collect();
+        Some(parts.join("; "))
+    };
+    Some(BackendReport { backend, device, detail })
+}
+
+/// What a fallback is remembered by, per model, for the whole session (it outlives engine
+/// restarts). Cleared when the GPU setting changes, which is the way to try the GPU again.
+#[derive(Default, Debug)]
+struct Stuck {
+    asr: Option<String>,
+    llm: Option<String>,
+}
+
+/// Shared between the engine threads and the handle.
+#[derive(Default)]
+struct GpuState {
+    stuck: Mutex<Stuck>,
+    report: Mutex<Option<BackendReport>>,
+}
 
 /// At most this many engine restarts within `RESTART_WINDOW`; after that the engine is reported
 /// failed instead of reloading 3 GB of models in a loop.
@@ -189,6 +345,7 @@ struct Inner {
     settings: Mutex<Settings>,
     status_tx: Sender<EngineEvent>,
     restarts: Mutex<Restarts>,
+    gpu: Arc<GpuState>,
 }
 
 #[derive(Clone)]
@@ -234,13 +391,18 @@ impl EngineHandle {
             return Err(msg);
         }
         let settings = self.inner.settings.lock().map(|s| s.clone()).map_err(|_| "engine settings lock".to_string())?;
-        let next = spawn(self.inner.data_dir.clone(), settings, self.inner.status_tx.clone());
+        let next = spawn(self.inner.data_dir.clone(), settings, self.inner.status_tx.clone(), self.inner.gpu.clone());
         let mut cur = self.inner.current.lock().map_err(|_| "engine lock".to_string())?;
         let old = std::mem::replace(&mut *cur, next);
         let (reply, _) = oneshot::channel();
         let _ = old.tx.send(EngineMsg::Shutdown { reply });
         log::warn!("engine: restarted (it stopped answering)");
         Ok(())
+    }
+
+    /// What the models run on, once one has loaded.
+    pub fn backend(&self) -> Option<BackendReport> {
+        self.inner.gpu.report.lock().ok()?.clone()
     }
 
     /// Blocking convenience for callers outside async code.
@@ -264,20 +426,21 @@ impl EngineHandle {
     }
 }
 
-fn spawn(data_dir: PathBuf, settings: Settings, status_tx: Sender<EngineEvent>) -> Current {
+fn spawn(data_dir: PathBuf, settings: Settings, status_tx: Sender<EngineEvent>, gpu: Arc<GpuState>) -> Current {
     let (tx, rx) = channel::<EngineMsg>();
     let busy: Busy = Arc::new(Mutex::new(None));
     let b = busy.clone();
     let own = tx.clone();
     std::thread::Builder::new()
         .name("engine".into())
-        .spawn(move || Engine::new(data_dir, settings, status_tx, b, own).serve(rx))
+        .spawn(move || Engine::new(data_dir, settings, status_tx, b, own, gpu).serve(rx))
         .expect("spawn engine thread");
     Current { tx, busy }
 }
 
 pub fn start_engine(data_dir: PathBuf, settings: Settings, status_tx: Sender<EngineEvent>) -> EngineHandle {
-    let current = spawn(data_dir.clone(), settings.clone(), status_tx.clone());
+    let gpu = Arc::new(GpuState::default());
+    let current = spawn(data_dir.clone(), settings.clone(), status_tx.clone(), gpu.clone());
     EngineHandle {
         inner: Arc::new(Inner {
             current: Mutex::new(current),
@@ -285,6 +448,7 @@ pub fn start_engine(data_dir: PathBuf, settings: Settings, status_tx: Sender<Eng
             settings: Mutex::new(settings),
             status_tx,
             restarts: Mutex::new(Restarts::default()),
+            gpu,
         }),
     }
 }
@@ -314,10 +478,14 @@ struct Engine {
     /// Recent cleanup times (ms), for `clean_budget`.
     recent_cleans: VecDeque<u32>,
     busy: Busy,
+    gpu: Arc<GpuState>,
+    /// Where each model last loaded. Kept while Light mode has the cleanup model freed.
+    asr_on: Option<Placement>,
+    llm_on: Option<Placement>,
 }
 
 impl Engine {
-    fn new(data_dir: PathBuf, settings: Settings, status_tx: Sender<EngineEvent>, busy: Busy, own_tx: Sender<EngineMsg>) -> Engine {
+    fn new(data_dir: PathBuf, settings: Settings, status_tx: Sender<EngineEvent>, busy: Busy, own_tx: Sender<EngineMsg>, gpu: Arc<GpuState>) -> Engine {
         let mut e = Engine {
             store: Store::new(data_dir),
             settings,
@@ -336,6 +504,9 @@ impl Engine {
             common_words: load_common_words(),
             recent_cleans: VecDeque::new(),
             busy,
+            gpu,
+            asr_on: None,
+            llm_on: None,
         };
         e.load_missing();
         e
@@ -351,13 +522,26 @@ impl Engine {
         if self.asr.is_none() {
             if asr_st == ModelStatus::Present {
                 self.emit(EngineEvent::Asr(ModelStatus::Loading));
-                match Asr::load(&model_path(self.store.data_dir(), ModelKind::Asr)) {
-                    Ok(mut asr) => {
-                        // first Metal run compiles shaders; pay that now, not on the first dictation
-                        let quiet: Vec<f32> = (0..16_000 * 4).map(|i| ((i * 7919 % 2003) as f32 / 2003.0 - 0.5) * 1e-3).collect();
-                        let _ = asr.transcribe(&quiet, self.settings.transcript_style, &self.settings.language);
+                let path = model_path(self.store.data_dir(), ModelKind::Asr);
+                let (style, language) = (self.settings.transcript_style, self.settings.language.clone());
+                let loaded = load_on_ladder(&self.rungs_for(ModelKind::Asr), |on| {
+                    let mut asr = Asr::load_on(&path, on)?;
+                    // the first GPU run compiles shaders; pay that now, not on the first dictation.
+                    // It is also the first real work on the device, so a GPU that cannot run the
+                    // model fails here and the processor takes over.
+                    let quiet: Vec<f32> = (0..16_000 * 4).map(|i| ((i * 7919 % 2003) as f32 / 2003.0 - 0.5) * 1e-3).collect();
+                    let warm = asr.transcribe(&quiet, style, &language);
+                    if on != Backend::Cpu {
+                        warm.map_err(|e| format!("first run: {e}"))?;
+                    }
+                    let placed = asr.placement();
+                    Ok((asr, placed))
+                });
+                match loaded {
+                    Ok((asr, placed)) => {
                         self.asr = Some(asr);
                         self.asr_error = None;
+                        self.placed(ModelKind::Asr, placed);
                         self.emit(EngineEvent::Asr(ModelStatus::Loaded));
                     }
                     Err(err) => {
@@ -392,10 +576,67 @@ impl Engine {
     /// Load the cleanup model on this thread, warmed up.
     fn load_llm(&mut self) -> Result<(), String> {
         let system = self.system_prompt()?;
-        let mut llm = Llm::load(&model_path(self.store.data_dir(), ModelKind::Llm), &system, self.corrections.clone())?;
+        let path = model_path(self.store.data_dir(), ModelKind::Llm);
+        let corrections = self.corrections.clone();
+        let (mut llm, placed) = load_on_ladder(&self.rungs_for(ModelKind::Llm), |on| Llm::load_on(&path, &system, corrections.clone(), CtxPolicy::default(), on))?;
         llm.warm_up();
         self.llm = Some(llm);
+        self.placed(ModelKind::Llm, placed);
         Ok(())
+    }
+
+    /// The backends this model may try now (see `rungs`).
+    fn rungs_for(&self, kind: ModelKind) -> Vec<Backend> {
+        let stuck = self.gpu.stuck.lock().ok().and_then(|st| match kind {
+            ModelKind::Asr => st.asr.clone(),
+            ModelKind::Llm => st.llm.clone(),
+        });
+        rungs(Backend::built(), self.settings.gpu, stuck.as_deref())
+    }
+
+    /// Record where a model loaded (remembering a fallback for the session) and publish the
+    /// readout. Called before the model's `Loaded` status goes out, so whoever waits for that sees
+    /// the backend too.
+    fn placed(&mut self, kind: ModelKind, mut placed: Placement) {
+        if let Ok(mut st) = self.gpu.stuck.lock() {
+            let slot = match kind {
+                ModelKind::Asr => &mut st.asr,
+                ModelKind::Llm => &mut st.llm,
+            };
+            settle(Backend::built(), self.settings.gpu, slot, &mut placed);
+        }
+        let why = placed.fallback.as_deref().map(|f| format!(" ({f})")).unwrap_or_default();
+        log::info!("engine: {kind:?} model on {} · {}{why}", placed.backend.label(), placed.device);
+        match kind {
+            ModelKind::Asr => self.asr_on = Some(placed),
+            ModelKind::Llm => self.llm_on = Some(placed),
+        }
+        let now = report(self.asr_on.as_ref(), self.llm_on.as_ref());
+        let changed = match self.gpu.report.lock() {
+            Ok(mut cur) if *cur != now => {
+                *cur = now.clone();
+                true
+            }
+            _ => false,
+        };
+        if let (true, Some(r)) = (changed, now) {
+            self.emit(EngineEvent::Backend(r.backend, r.device));
+        }
+    }
+
+    /// The GPU setting changed: forget any fallback (this is how to try the GPU again) and load
+    /// both models on the new side. A CPU build has nothing to switch.
+    fn switch_gpu(&mut self) {
+        if Backend::built().is_none() {
+            return;
+        }
+        if let Ok(mut st) = self.gpu.stuck.lock() {
+            *st = Stuck::default();
+        }
+        log::info!("engine: GPU {:?}; loading the models again", self.settings.gpu);
+        self.asr = None;
+        self.llm = None;
+        self.load_missing();
     }
 
     /// Start loading the cleanup model on a helper thread (Light mode's prewarm). The engine keeps
@@ -412,13 +653,16 @@ impl Engine {
             Err(e) => return log::warn!("engine: prewarm skipped: {e}"),
         };
         let (path, corrections, rules, tx) = (model_path(self.store.data_dir(), ModelKind::Llm), self.corrections.clone(), self.rules, self.own_tx.clone());
+        // decided here, so a model that fell back to the processor reloads there without trying
+        // the GPU again
+        let (ladder, gpu) = (self.rungs_for(ModelKind::Llm), self.settings.gpu);
         self.loading = Some(Instant::now());
         let spawned = std::thread::Builder::new().name("llm-load".into()).spawn(move || {
-            let llm = Llm::load(&path, &system, corrections).map(|mut l| {
+            let llm = load_on_ladder(&ladder, |on| Llm::load_on(&path, &system, corrections.clone(), CtxPolicy::default(), on)).map(|(mut l, placed)| {
                 l.warm_up();
-                l
+                (l, placed)
             });
-            let _ = tx.send(EngineMsg::Loaded { llm, rules });
+            let _ = tx.send(EngineMsg::Loaded { llm, rules, gpu });
         });
         if let Err(e) = spawned {
             self.loading = None;
@@ -426,9 +670,12 @@ impl Engine {
         }
     }
 
-    fn loaded(&mut self, llm: Result<Llm, String>, rules: u64) {
+    fn loaded(&mut self, llm: Result<(Llm, Placement), String>, rules: u64, gpu: Gpu) {
         let since = self.loading.take();
-        let mut llm = match llm {
+        if gpu != self.settings.gpu {
+            return; // loaded for the GPU setting before the last change; the switch loads its own
+        }
+        let (mut llm, placed) = match llm {
             Ok(l) => l,
             Err(err) => {
                 self.llm_error = Some(err.clone());
@@ -448,6 +695,7 @@ impl Engine {
             log::info!("engine: cleanup model ready {} ms after the key went down", t.elapsed().as_millis());
         }
         self.llm = Some(llm);
+        self.placed(ModelKind::Llm, placed);
         self.llm_error = None;
         self.last_used = Instant::now();
         self.emit(EngineEvent::Llm(ModelStatus::Loaded));
@@ -512,7 +760,7 @@ impl Engine {
                         self.prewarm();
                     }
                 }
-                EngineMsg::Loaded { llm, rules } => self.loaded(llm, rules),
+                EngineMsg::Loaded { llm, rules, gpu } => self.loaded(llm, rules, gpu),
                 EngineMsg::Transcribe { job, reply } => {
                     self.set_busy(true);
                     let _ = reply.send(self.transcribe(&job));
@@ -548,6 +796,10 @@ impl Engine {
                     self.settings.cleanup = s.cleanup;
                     self.settings.transcript_style = s.transcript_style;
                     self.set_language(s.language);
+                    if s.gpu != self.settings.gpu {
+                        self.settings.gpu = s.gpu;
+                        self.switch_gpu();
+                    }
                     self.settings.memory = s.memory;
                     if s.memory == Memory::Ready {
                         self.prewarm(); // Ready means loaded: bring it back now
@@ -993,7 +1245,7 @@ mod tests {
         let (own_tx, own_rx) = channel();
         let mut settings = Settings::default();
         settings.memory = Memory::Light;
-        let mut e = Engine::new(Store::default_dir(), settings, status_tx, Busy::default(), own_tx);
+        let mut e = Engine::new(Store::default_dir(), settings, status_tx, Busy::default(), own_tx, Arc::default());
         assert!(e.llm.is_some(), "models missing: {:?}", e.llm_error);
         e.unload_idle();
         assert!(e.llm.is_none() && e.wake_at().is_none());
@@ -1008,13 +1260,127 @@ mod tests {
         assert_eq!(out.text, "um so this is a test");
         // the reload lands and the next dictation is cleaned
         match own_rx.recv_timeout(std::time::Duration::from_secs(30)) {
-            Ok(EngineMsg::Loaded { llm, rules }) => e.loaded(llm, rules),
+            Ok(EngineMsg::Loaded { llm, rules, gpu }) => e.loaded(llm, rules, gpu),
             _ => panic!("no Loaded message"),
         }
         assert!(e.llm.is_some() && e.wake_at().is_some());
         let mut out = Outcome::default();
         e.finish_text("um so this is a test", false, None, &mut out).unwrap();
         assert_eq!(out.fallback, None);
+    }
+
+    /// A loader standing in for llama/transcribe: `gpu_ok` decides whether a GPU rung loads; it
+    /// counts the GPU attempts.
+    struct FakeLoader {
+        gpu_ok: Result<(), String>,
+        gpu_tries: usize,
+    }
+
+    impl FakeLoader {
+        fn load(&mut self, on: Backend) -> Result<((), Placement), String> {
+            if on == Backend::Cpu {
+                return Ok(((), Placement { backend: Backend::Cpu, device: "Test CPU".into(), fallback: None }));
+            }
+            self.gpu_tries += 1;
+            self.gpu_ok.clone().map(|()| ((), Placement { backend: on, device: "Test GPU".into(), fallback: None }))
+        }
+    }
+
+    /// One model load the way the engine does it: rungs, ladder, settle.
+    fn load_once(built: Option<Backend>, gpu: Gpu, stuck: &mut Option<String>, fake: &mut FakeLoader) -> Result<Placement, String> {
+        let (_, mut placed) = load_on_ladder(&rungs(built, gpu, stuck.as_deref()), |on| fake.load(on))?;
+        settle(built, gpu, stuck, &mut placed);
+        Ok(placed)
+    }
+
+    #[test]
+    fn a_working_gpu_is_used() {
+        let mut fake = FakeLoader { gpu_ok: Ok(()), gpu_tries: 0 };
+        let mut stuck = None;
+        let p = load_once(Some(Backend::Cuda), Gpu::Auto, &mut stuck, &mut fake).unwrap();
+        assert_eq!(p, Placement { backend: Backend::Cuda, device: "Test GPU".into(), fallback: None });
+        assert_eq!(stuck, None);
+    }
+
+    #[test]
+    fn a_failed_gpu_falls_back_to_the_cpu_and_stays_there() {
+        let mut fake = FakeLoader { gpu_ok: Err("out of memory".into()), gpu_tries: 0 };
+        let mut stuck = None;
+        let p = load_once(Some(Backend::Vulkan), Gpu::Auto, &mut stuck, &mut fake).unwrap();
+        assert_eq!(p.backend, Backend::Cpu);
+        assert_eq!(p.fallback.as_deref(), Some("Vulkan failed: out of memory"));
+        assert_eq!(fake.gpu_tries, 1);
+        // Light mode's reloads, a prewarm, an engine restart: the GPU is not tried again
+        fake.gpu_ok = Ok(());
+        for _ in 0..3 {
+            let p = load_once(Some(Backend::Vulkan), Gpu::Auto, &mut stuck, &mut fake).unwrap();
+            assert_eq!(p.backend, Backend::Cpu);
+            assert_eq!(p.fallback.as_deref(), Some("Vulkan failed: out of memory"), "the reason stays on the readout");
+        }
+        assert_eq!(fake.gpu_tries, 1);
+    }
+
+    #[test]
+    fn a_gpu_load_that_quietly_lands_on_the_cpu_counts_as_a_fallback() {
+        let mut stuck = None;
+        let (_, mut p) = load_on_ladder(&rungs(Some(Backend::Cuda), Gpu::Auto, None), |_| {
+            Ok(((), Placement { backend: Backend::Cpu, device: "Test CPU".into(), fallback: Some("no CUDA device found".into()) }))
+        })
+        .unwrap();
+        settle(Some(Backend::Cuda), Gpu::Auto, &mut stuck, &mut p);
+        assert_eq!(p.fallback.as_deref(), Some("no CUDA device found"));
+        assert_eq!(stuck.as_deref(), Some("no CUDA device found"));
+    }
+
+    #[test]
+    fn gpu_off_and_cpu_builds_never_try_the_gpu() {
+        let mut fake = FakeLoader { gpu_ok: Ok(()), gpu_tries: 0 };
+        let mut stuck = None;
+        let p = load_once(Some(Backend::Cuda), Gpu::Off, &mut stuck, &mut fake).unwrap();
+        assert_eq!(p.backend, Backend::Cpu);
+        assert_eq!(p.fallback.as_deref(), Some("GPU turned off in Settings"));
+        assert_eq!(stuck, None, "turning it off is not a failure to remember");
+        // a CPU build: nothing to explain
+        let p = load_once(None, Gpu::Auto, &mut stuck, &mut fake).unwrap();
+        assert_eq!((p.backend, p.fallback), (Backend::Cpu, None));
+        assert_eq!(fake.gpu_tries, 0);
+    }
+
+    #[test]
+    fn both_rungs_failing_reports_both_errors() {
+        let err = load_on_ladder::<()>(&[Backend::Metal, Backend::Cpu], |on| Err(format!("{} broke", on.label()))).unwrap_err();
+        assert_eq!(err, "Metal failed: Metal broke; CPU failed: CPU broke");
+    }
+
+    #[test]
+    fn the_readout_says_cpu_when_either_model_fell_back() {
+        let gpu = |b| Placement { backend: b, device: "NVIDIA GeForce RTX 4070".into(), fallback: None };
+        let cpu = |why: Option<&str>| Placement { backend: Backend::Cpu, device: "AMD Ryzen 7".into(), fallback: why.map(String::from) };
+        assert_eq!(report(None, None), None);
+        // both on the GPU; Light mode's freed cleanup model keeps its last placement
+        let r = report(Some(&gpu(Backend::Cuda)), Some(&gpu(Backend::Cuda))).unwrap();
+        assert_eq!((r.backend, r.device.as_str(), r.detail), (Backend::Cuda, "NVIDIA GeForce RTX 4070", None));
+        // only the speech model so far
+        assert_eq!(report(Some(&gpu(Backend::Cuda)), None).unwrap().backend, Backend::Cuda);
+        // the cleanup model fell back
+        let r = report(Some(&gpu(Backend::Cuda)), Some(&cpu(Some("CUDA failed: out of memory")))).unwrap();
+        assert_eq!((r.backend, r.device.as_str()), (Backend::Cpu, "AMD Ryzen 7"));
+        assert_eq!(r.detail.as_deref(), Some("speech model on CUDA · NVIDIA GeForce RTX 4070; cleanup model: CUDA failed: out of memory"));
+        // the same reason for both is said once
+        let r = report(Some(&cpu(Some("GPU turned off in Settings"))), Some(&cpu(Some("GPU turned off in Settings")))).unwrap();
+        assert_eq!(r.detail.as_deref(), Some("GPU turned off in Settings"));
+        // a CPU build
+        let r = report(Some(&cpu(None)), Some(&cpu(None))).unwrap();
+        assert_eq!((r.backend, r.detail), (Backend::Cpu, None));
+    }
+
+    #[test]
+    fn this_build_reports_its_gpu() {
+        if cfg!(target_os = "macos") {
+            assert_eq!(Backend::built(), Some(Backend::Metal));
+            assert!(!gpu_build(), "no GPU switch on a Mac");
+        }
+        assert_eq!(serde_json::to_string(&Backend::Cuda).unwrap(), "\"Cuda\"");
     }
 
     #[test]
