@@ -60,11 +60,9 @@ Settings: hotkey, dictation options, the two models and the permissions in one p
 
 **Setting it up:** first run walks you through permissions, the model download and the hotkey, then you add your own words and teach it a correction from the Board.
 
-<a href="./https://github.com/user-attachments/assets/2fd2ae37-1824-4504-abbc-a8c3a123fc1e">https://github.com/user-attachments/assets/2fd2ae37-1824-4504-abbc-a8c3a123fc1e
+https://github.com/user-attachments/assets/2fd2ae37-1824-4504-abbc-a8c3a123fc1e
 
-*No sound? Open the video in a new tab; the narration explains each step.*</a>
-
-[Watch it with narration and sound](./https://github.com/user-attachments/assets/2fd2ae37-1824-4504-abbc-a8c3a123fc1e) (25 s, MP4).
+*The video has narration and sound; unmute the player.*
 
 ## Minimum requirements for decent performance
 
