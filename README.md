@@ -61,7 +61,7 @@ Settings: hotkey, dictation options, the two models and the permissions in one p
 
 **Setting it up:** first run walks you through permissions, the model download and the hotkey, then you add your own words and teach it a correction from the Board.
 
-https://github.com/user-attachments/assets/2fd2ae37-1824-4504-abbc-a8c3a123fc1e
+https://github.com/user-attachments/assets/267e9ede-6b8d-4169-b56a-f4fd38179c4a
 
 *The video has narration and sound; unmute the player.*
 
