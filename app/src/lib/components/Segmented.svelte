@@ -8,11 +8,12 @@
 </script>
 
 <div class="seg-ctl" role="radiogroup" aria-label={label}>
-  {#each options as [v, text]}
+  <!-- A value none of the options shows (a hand-edited settings.toml) leaves the first one tabbable. -->
+  {#each options as [v, text], i}
     <button
       role="radio"
       aria-checked={value === v}
-      tabindex={value === v ? 0 : -1}
+      tabindex={value === v || (i === 0 && !options.some(([o]) => o === value)) ? 0 : -1}
       onclick={() => {
         value = v;
         onchange?.(v);

@@ -97,19 +97,28 @@
     }
   }
 
+  // Saving also reloads the rules (set_dictionary / set_corrections), so the next dictation uses them.
   async function saveTerms() {
     const t = clean(terms);
-    await api.set_dictionary(t);
-    terms = t;
-    savedTerms = JSON.stringify(t);
-    say(`Dictionary saved: ${t.length} terms. Press Use these now to apply them to the next dictation.`);
+    try {
+      await api.set_dictionary(t);
+      terms = t;
+      savedTerms = JSON.stringify(t);
+      say(`Dictionary saved: ${t.length} terms. The next dictation uses them.`);
+    } catch (e) {
+      say(`Could not save the dictionary: ${e}`);
+    }
   }
   async function savePairs() {
     const p = cleanPairs(pairs);
-    await api.set_corrections(p);
-    pairs = p;
-    savedPairs = JSON.stringify(p);
-    say(`Corrections saved: ${p.length} pairs. Press Use these now to apply them to the next dictation.`);
+    try {
+      await api.set_corrections(p);
+      pairs = p;
+      savedPairs = JSON.stringify(p);
+      say(`Corrections saved: ${p.length} pairs. The next dictation uses them.`);
+    } catch (e) {
+      say(`Could not save the corrections: ${e}`);
+    }
   }
   async function reload() {
     busy = true;
@@ -128,7 +137,7 @@
   <header class="head">
     <h1 class="display">Words</h1>
     <p class="note" role="status" aria-live="polite">{note}</p>
-    <button class="btn btn-quiet" onclick={reload} disabled={busy}>{busy ? "Applying…" : "Use these now"}</button>
+    <button class="btn btn-quiet" onclick={reload} disabled={busy} title="Saving already applies a list. This re-reads both files, for edits made outside Dixi.">{busy ? "Applying…" : "Use these now"}</button>
   </header>
 
   <div class="cols">

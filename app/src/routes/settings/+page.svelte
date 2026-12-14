@@ -15,17 +15,29 @@
   let outcome = $state<Outcome | null>(null);
   let testError = $state("");
 
-  onMount(async () => {
-    s = await api.get_settings();
+  // Saves in flight: a status change meanwhile is (or races) our own, so it is not re-read then.
+  let saving = 0;
+
+  onMount(() => {
+    api.get_settings().then((v) => (s = v));
+    // The tray's Settings flyout changes the mode, cleanup and quiet audio too. Re-read on every
+    // status change so this page shows them, and so the next save here does not put them back.
+    const un = api.onStatusChanged(() => {
+      if (saving === 0 && !capturing) api.get_settings().then((v) => saving === 0 && (s = v));
+    });
+    return () => un.then((f) => f());
   });
 
   async function save(what: string) {
     if (!s) return;
+    saving++;
     try {
       s = await api.set_settings($state.snapshot(s));
       saved = `${what} saved`;
     } catch (e) {
       saved = `Could not save ${what.toLowerCase()}: ${e}`;
+    } finally {
+      saving--;
     }
     setTimeout(() => saved.startsWith(what) && (saved = ""), 2400);
   }
@@ -76,6 +88,12 @@
     }
   }
 
+  // paste.rs sends CmdEnter as Ctrl+Enter off macOS, OptionEnter as Alt+Enter.
+  const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
+  const BREAKS: [Settings["paragraph_key"], string][] = mac
+    ? [["CmdEnter", "⌘ Return"], ["ShiftEnter", "⇧ Return"], ["OptionEnter", "⌥ Return"], ["CtrlJ", "Control J"], ["Plain", "Paste as is"]]
+    : [["CmdEnter", "Ctrl+Enter"], ["ShiftEnter", "Shift+Enter"], ["OptionEnter", "Alt+Enter"], ["CtrlJ", "Ctrl+J"], ["Plain", "Paste as is"]];
+
   const label = $derived(s ? hotkeyLabel(s.hotkey) : "");
   const shared = $derived(!!s && sharedWithApps(s.hotkey));
 </script>
@@ -119,13 +137,9 @@
               <Segmented label="Transcript style" bind:value={s.transcript_style} options={[["Clean", "Clean"], ["Verbatim", "Verbatim"]]} onchange={() => save("Style")} />
             </div>
             <div class="row">
-              <div><p class="name">Paragraph breaks</p><p class="why">What Dixi presses between paragraphs so a blank line becomes a line break in the app in front instead of sending the message. Claude Code takes ⌘ Return in most terminals.</p></div>
+              <div><p class="name">Paragraph breaks</p><p class="why">What Dixi presses between paragraphs so a blank line becomes a line break in the app in front instead of sending the message. Claude Code takes {mac ? "⌘ Return" : "Ctrl+Enter"} in most terminals.</p></div>
               <select class="field" bind:value={s.paragraph_key} onchange={() => save("Paragraph breaks")} aria-label="Paragraph breaks">
-                <option value="CmdEnter">⌘ Return</option>
-                <option value="ShiftEnter">⇧ Return</option>
-                <option value="OptionEnter">⌥ Return</option>
-                <option value="CtrlJ">Control J</option>
-                <option value="Plain">Paste as is</option>
+                {#each BREAKS as [v, name]}<option value={v}>{name}</option>{/each}
               </select>
             </div>
             <div class="row">

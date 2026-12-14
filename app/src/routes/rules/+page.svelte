@@ -5,7 +5,7 @@
   import { api, type EvalCase } from "$lib/api";
   import { secs } from "$lib/board";
 
-  const TOTAL = 17; // cleanup.rs: 13 EVAL_CASES + 4 CONTINUATION_CASES
+  const TOTAL = 18; // cleanup.rs: 14 EVAL_CASES + 4 CONTINUATION_CASES (both lengths are asserted there)
 
   let text = $state("");
   let saved = $state("");
@@ -100,7 +100,7 @@
           <p class="display big num" aria-label="{cases.length ? `${cases.length - fellBack} of ${TOTAL} cleaned` : `${TOTAL} checks, not run yet`}">{cases.length ? cases.length - fellBack : "—"}<span class="of">/{TOTAL}</span></p>
           <h2 id="checks-h">Regression checks</h2>
         </div>
-        <p class="what">Thirteen sentences that each once went wrong: corrections, lists, questions that must not be answered, spoken punctuation. Run them after a change to see nothing broke.</p>
+        <p class="what">Eighteen sentences that each once went wrong: corrections, lists, paragraph breaks, questions that must not be answered, spoken punctuation, and dictations made in pieces. Run them after a change to see nothing broke.</p>
         <div class="run">
           <button class="btn btn-primary" onclick={run} disabled={running || dirty}>
             {running ? `Running ${cases.length}/${TOTAL}…` : `Run the ${TOTAL} checks`}

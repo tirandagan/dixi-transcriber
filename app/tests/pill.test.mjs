@@ -82,7 +82,7 @@ test("onboarding next-step copy snapshot", async () => {
     "cancelled: Any other key cancels while you hold fn. Keep your hands off the keyboard while you speak.",
     "escaped: Escape cancels a dictation. Hold fn again when you're ready.",
     "busy: A microphone test is running. Try again when it ends.",
-    "paused: Dictation is paused. Choose Resume dictation in the menu bar, then try again.",
+    "paused: Dictation is paused. Choose Resume listening for the key in the menu bar, then try again.",
     "paste_blocked [permissions]: Dixi needs Accessibility to type into other apps. Switch it on in step 1; until then, your words wait on the clipboard.",
     "clipboard_only: Pasting is off in Settings, so your words go to the clipboard for you to paste.",
     "fallback: Your words were pasted as heard, without tidying: cleanup took too long. The next one is usually tidied.",
