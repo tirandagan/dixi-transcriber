@@ -1,10 +1,17 @@
-# Build Dixi for macOS (Apple silicon, Metal), Linux (x86_64) and Windows (x86_64, CPU) on
-# every v* tag and attach the bundles to a GitHub release. The release starts as a draft and is
-# published only after all three builds are attached, so releases/latest never points at a partial
-# release. scripts/install.sh downloads these assets by name:
-#   Dixi_<ver>_aarch64.dmg   dixi_<ver>_amd64.AppImage   Dixi_<ver>_x64-setup.exe
-# CUDA (or Vulkan) builds for Windows/Linux are manual: `npm run tauri build -- --features cuda` on
-# a machine with the CUDA toolkit; CI runners have no GPU toolkit.
+# Build Dixi on every v* tag and attach the bundles to a GitHub release: macOS (Apple silicon,
+# Metal), and Windows and Linux (x86_64) each as CPU, CUDA and Vulkan builds. The release starts as a
+# draft and is published only after every asset is attached, so releases/latest never points at a
+# partial release. scripts/install.sh downloads these assets by name (<v> is the version):
+#   Dixi_<v>_aarch64.dmg
+#   Dixi_<v>_x64-setup.exe     Dixi_<v>_x64-cuda-setup.exe     Dixi_<v>_x64-vulkan-setup.exe
+#   Dixi_<v>_amd64.AppImage    Dixi_<v>_amd64-cuda.AppImage    Dixi_<v>_amd64-vulkan.AppImage
+#   Dixi_<v>_amd64.deb (CPU)
+# The GPU builds use the `gpu-cuda` / `gpu-vulkan` Cargo features; tauri names their bundles like the
+# CPU ones, so the job renames them (the variant lives in the file name, not the product name) and
+# uploads them itself. The runners have no GPU, which is fine for building. app/ARCHITECTURE.md,
+# "GPU builds", has the local commands and what to check on the first tag run.
+# If a GPU row fails, re-run the failed jobs; to publish without the GPU assets, run this workflow by
+# hand with the tag and allow_missing_gpu.
 # Signing: add APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_ID,
 # APPLE_PASSWORD and APPLE_TEAM_ID secrets to sign and notarize the macOS build; without them the app
 # is unsigned and install.sh clears the quarantine flag.
@@ -18,6 +25,10 @@ on:
       tag:
         description: "Existing tag to build and publish (e.g. v0.1.1)"
         required: true
+      allow_missing_gpu:
+        description: "Publish even if a CUDA or Vulkan asset is missing"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -48,22 +59,73 @@ jobs:
       matrix:
         include:
           - platform: macos-26
+            variant: cpu
             args: ""
           - platform: ubuntu-22.04
+            variant: cpu
             args: "--bundles appimage,deb"
           - platform: windows-latest
+            variant: cpu
             args: "--bundles nsis"
+          - platform: ubuntu-22.04
+            variant: cuda
+            args: "--features gpu-cuda --bundles appimage"
+          - platform: ubuntu-22.04
+            variant: vulkan
+            args: "--features gpu-vulkan --bundles appimage"
+          - platform: windows-latest
+            variant: cuda
+            args: "--features gpu-cuda --bundles nsis"
+          - platform: windows-latest
+            variant: vulkan
+            args: "--features gpu-vulkan --bundles nsis"
     runs-on: ${{ matrix.platform }}
+    # CUDA compiles ggml's kernels twice (llama's static ggml and transcribe's libggml-cuda).
+    timeout-minutes: ${{ matrix.variant == 'cuda' && 300 || 120 }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag || github.ref }}
 
+      - name: Free disk space for the CUDA toolkit
+        if: runner.os == 'Linux' && matrix.variant == 'cuda'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+
       - name: Linux build packages
-        if: matrix.platform == 'ubuntu-22.04'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev cmake libclang-dev
+
+      - name: CUDA toolkit
+        if: matrix.variant == 'cuda'
+        uses: Jimver/cuda-toolkit@3d45d157f327c09c04b50ee6ccdea2d9d017ec76 # v0.2.35
+        with:
+          cuda: "12.9.1"
+          method: network
+          sub-packages: ${{ runner.os == 'Windows' && '["nvcc", "nvvm", "crt", "cudart", "cublas", "cublas_dev", "thrust", "visual_studio_integration"]' || '["nvcc", "cudart-dev", "cccl"]' }}
+          non-cuda-sub-packages: ${{ runner.os == 'Linux' && '["libcublas", "libcublas-dev"]' || '[]' }}
+          use-github-cache: false
+
+      - name: CUDA build settings
+        if: matrix.variant == 'cuda'
+        shell: bash
+        run: |
+          # Turing (GTX 16, RTX 20) and anything newer through PTX; native code for RTX 30, 40, 50.
+          archs="75-virtual;86-real;89-real;120-real"
+          echo "CMAKE_CUDA_ARCHITECTURES=$archs" >> "$GITHUB_ENV"
+          # transcribe-cpp-sys reads its CMake overrides from here. NO_VMM keeps libggml-cuda off
+          # the driver library, as the gpu-cuda feature does for llama (see Cargo.toml).
+          echo "TRANSCRIBE_CMAKE_ARGS=-DGGML_CUDA_NO_VMM=ON -DCMAKE_CUDA_ARCHITECTURES=$archs" >> "$GITHUB_ENV"
+          nvcc --version
+
+      - name: Vulkan SDK
+        if: matrix.variant == 'vulkan'
+        uses: jakoch/install-vulkan-sdk-action@7fe84289ddbf750f7eff9f8e4588e600e1dd06c8 # v1.8.1
+        with:
+          vulkan_version: "1.4.341.1"
+          cache: true
+          stripdown: true
 
       - uses: actions/setup-node@v4
         with:
@@ -76,12 +138,15 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: "app/src-tauri -> target"
+          key: ${{ matrix.variant }}
 
       - name: Install front-end dependencies
         working-directory: app
         run: npm ci
 
-      - uses: tauri-apps/tauri-action@v0
+      - name: Build and attach (CPU)
+        if: matrix.variant == 'cpu'
+        uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -90,21 +155,67 @@ jobs:
           args: ${{ matrix.args }}
           releaseId: ${{ needs.create-release.outputs.release_id }}
 
+      - name: Build (${{ matrix.variant }})
+        if: matrix.variant != 'cpu'
+        working-directory: app
+        run: npm run tauri build -- ${{ matrix.args }}
+
+      - name: Name and attach the ${{ matrix.variant }} bundle
+        if: matrix.variant != 'cpu'
+        working-directory: app/src-tauri/target/release/bundle
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          shopt -s nullglob
+          if [ "$RUNNER_OS" = Windows ]; then
+            built=(nsis/Dixi_*_x64-setup.exe); suffix="_x64-setup.exe"; named="_x64-${VARIANT}-setup.exe"
+          else
+            built=(appimage/Dixi_*_amd64.AppImage); suffix="_amd64.AppImage"; named="_amd64-${VARIANT}.AppImage"
+          fi
+          [ "${#built[@]}" = 1 ] || { echo "::error::expected one bundle, found: ${built[*]}"; exit 1; }
+          src="${built[0]}"; dst="${src%"$suffix"}$named"
+          mv "$src" "$dst"
+          du -h "$dst" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$RUNNER_OS" = Linux ]; then
+            # The largest files inside, to see whether a CUDA library was bundled twice.
+            (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/app/src-tauri/target/release/bundle/$dst" --appimage-extract >/dev/null \
+              && find squashfs-root -type f -size +5M -exec du -h {} + | sort -rh | head -15) | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          gh release upload "$TAG" "$dst" --repo "$GITHUB_REPOSITORY" --clobber
+
   publish:
     needs: build
+    # Runs even when a build row failed, so allow_missing_gpu can publish without a GPU asset.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-22.04
     steps:
       - name: Check the asset names install.sh expects, then publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
+          ALLOW_MISSING_GPU: ${{ inputs.allow_missing_gpu || false }}
         run: |
           ver="${TAG#v}"
-          names=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')
-          echo "$names"
+          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[] | "\(.name)\t\(.size)"')
+          names=$(printf '%s\n' "$assets" | cut -f1)
+          {
+            echo "| Asset | MB |"; echo "|---|---:|"
+            printf '%s\n' "$assets" | awk -F'\t' '{ printf "| %s | %.0f |\n", $1, $2 / 1048576 }'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           missing=0
-          for a in "Dixi_${ver}_aarch64.dmg" "dixi_${ver}_amd64.AppImage" "Dixi_${ver}_x64-setup.exe"; do
-            echo "$names" | grep -qxF "$a" || { echo "::error::missing asset $a"; missing=1; }
+          for a in "Dixi_${ver}_aarch64.dmg" "Dixi_${ver}_x64-setup.exe" "Dixi_${ver}_amd64.AppImage" "Dixi_${ver}_amd64.deb"; do
+            grep -qxF "$a" <<<"$names" || { echo "::error::missing asset $a"; missing=1; }
+          done
+          for a in "Dixi_${ver}_x64-cuda-setup.exe" "Dixi_${ver}_x64-vulkan-setup.exe" "Dixi_${ver}_amd64-cuda.AppImage" "Dixi_${ver}_amd64-vulkan.AppImage"; do
+            grep -qxF "$a" <<<"$names" && continue
+            if [ "$ALLOW_MISSING_GPU" = true ]; then
+              echo "::warning::publishing without $a"
+            else
+              echo "::error::missing asset $a"; missing=1
+            fi
           done
           [ "$missing" = 0 ] || exit 1
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

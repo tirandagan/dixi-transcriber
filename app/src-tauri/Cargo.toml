@@ -70,9 +70,15 @@ core-foundation = "0.10"
 arboard = { version = "3", features = ["wayland-data-control"] }
 
 [features]
-# owner: engine (GPU backends besides Metal, which is automatic on Apple silicon)
-cuda = ["llama-cpp-2/cuda", "transcribe-cpp/cuda"]
-vulkan = ["llama-cpp-2/vulkan", "transcribe-cpp/vulkan"]
+# owner: CI
+# GPU builds for Windows and Linux; macOS always uses Metal. Mutually exclusive (build.rs refuses
+# both, and either on macOS); the default build is CPU. Each turns on the backend in both native
+# libraries, so the speech model and the cleanup model both run on the GPU.
+# `cuda-no-vmm` (and GGML_CUDA_NO_VMM for transcribe, set by CI, see ARCHITECTURE.md "GPU builds")
+# keeps the binary from linking the driver library, so a CUDA build still starts on a machine
+# without the NVIDIA driver and runs on the CPU.
+gpu-cuda = ["llama-cpp-2/cuda-no-vmm", "transcribe-cpp/cuda"]
+gpu-vulkan = ["llama-cpp-2/vulkan", "transcribe-cpp/vulkan"]
 
 [dev-dependencies]
 # owner: desktop-io
