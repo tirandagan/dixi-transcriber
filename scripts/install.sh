@@ -4,6 +4,9 @@
 #   install.sh                    install the app from the latest GitHub release, data files, models; launch it
 #   install.sh --update           also replace an installed app that is older than the release
 #   install.sh --version 0.2.0    install that release instead of the latest
+#   install.sh --gpu cuda|vulkan|cpu  Linux: which build to install. Without it the installer picks
+#                                 one (NVIDIA with 6 GB+ -> cuda, another GPU Vulkan can use -> vulkan,
+#                                 else cpu) and --update keeps the one installed. macOS is always Metal.
 #   install.sh --from-source      build the app from app/ (needs Rust and Node; ~10-20 min, ~5 GB of disk)
 #   install.sh --migrate          move from the old Hammerspoon version: stop and remove its server agent
 #                                 and Hammerspoon module, convert cleanup_prompt.txt to cleanup_prompt.md;
@@ -17,7 +20,7 @@
 set -uo pipefail
 . "$(dirname "$0")/common.sh"
 
-UPDATE=0; FROM_SOURCE=0; MIGRATE=0; PURGE=0; MODELS=1; LAUNCH=1; KEEP_FN=0; WANT_VERSION=""
+UPDATE=0; FROM_SOURCE=0; MIGRATE=0; PURGE=0; MODELS=1; LAUNCH=1; KEEP_FN=0; WANT_VERSION=""; GPU_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --update) UPDATE=1 ;;
@@ -28,8 +31,9 @@ while [ $# -gt 0 ]; do
     --no-launch) LAUNCH=0 ;;
     --keep-fn) KEEP_FN=1 ;;
     --version) WANT_VERSION="${2#v}"; shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
-    *) echo "unknown option $1"; sed -n '2,16p' "$0"; exit 2 ;;
+    --gpu) case "${2:-}" in cuda|vulkan|cpu) GPU_ARG=$2 ;; *) echo "--gpu takes cuda, vulkan or cpu"; exit 2 ;; esac; shift ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    *) echo "unknown option $1"; sed -n '2,19p' "$0"; exit 2 ;;
   esac
   shift
 done
@@ -44,20 +48,35 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:
 case "$OS" in
   mac) [ "$(uname -m)" = arm64 ] || [ "$FROM_SOURCE" = 1 ] || die "release builds are for Apple silicon. On an Intel Mac use --from-source." ;;
   linux) [ "$(uname -m)" = x86_64 ] || [ "$FROM_SOURCE" = 1 ] || die "release builds are x86_64 only. On $(uname -m) use --from-source." ;;
-  windows) die "Windows is not managed by these scripts. Download Dixi_<version>_x64-setup.exe from https://github.com/$REPO/releases/latest and run it." ;;
+  windows) die "Windows is not managed by these scripts. From https://github.com/$REPO/releases/latest run Dixi_<version>_x64-cuda-setup.exe (NVIDIA, 6 GB+), Dixi_<version>_x64-vulkan-setup.exe (another GPU) or Dixi_<version>_x64-setup.exe (no GPU)." ;;
   *) die "unsupported OS $(uname -s)" ;;
 esac
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 
-# --- release lookup ---------------------------------------------------------------------------
-# Sets REL_TAG, REL_VERSION, REL_ASSET (asset name for this OS). Returns 1 when there is no release.
-asset_name() {  # version
-  case "$OS" in
-    mac) echo "Dixi_${1}_aarch64.dmg" ;;
-    linux) echo "Dixi_${1}_amd64.AppImage" ;;
-  esac
+# --- which build ---------------------------------------------------------------------------------
+# VARIANT: metal on macOS; cpu, cuda or vulkan on Linux (--gpu, else the installed one on --update,
+# else detected). INSTALLED_VARIANT is what is on disk now.
+INSTALLED_VARIANT=unknown; app_installed && INSTALLED_VARIANT=$(installed_variant)
+choose_variant() {
+  step "GPU build"
+  if [ "$OS" = mac ]; then
+    VARIANT=metal
+    [ -n "$GPU_ARG" ] && left "--gpu $GPU_ARG ignored: macOS builds always use Metal" || skip "Metal (every macOS build)"
+  elif [ -n "$GPU_ARG" ]; then
+    VARIANT=$GPU_ARG; did "$VARIANT build (--gpu $GPU_ARG)"
+  elif app_installed && [ "$INSTALLED_VARIANT" != unknown ]; then
+    VARIANT=$INSTALLED_VARIANT; skip "keeping the $VARIANT build that is installed (--gpu cuda|vulkan|cpu changes it)"
+  else
+    detect_gpu; VARIANT=$GPU_VARIANT; did "$VARIANT build: $GPU_REASON (--gpu cuda|vulkan|cpu overrides)"
+  fi
 }
+choose_variant
+
+# --- release lookup ---------------------------------------------------------------------------
+# Sets REL_TAG, REL_VERSION, REL_ASSET (asset name for this OS and variant; asset_name() is in
+# common.sh). A release without the GPU asset falls back to the CPU one and sets VARIANT=cpu.
+# Returns 1 when there is no release.
 resolve_release() {
   local names=""
   if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
@@ -72,7 +91,13 @@ resolve_release() {
   fi
   [ -n "$REL_TAG" ] || return 1
   REL_VERSION=${REL_TAG#v}
-  REL_ASSET=$(asset_name "$REL_VERSION")
+  REL_ASSET=$(asset_name "$REL_VERSION" "$VARIANT")
+  if [ "$VARIANT" = cuda ] || [ "$VARIANT" = vulkan ]; then
+    if ! printf '%s\n' "$names" | grep -qxF "$REL_ASSET" && printf '%s\n' "$names" | grep -qxF "$(asset_name "$REL_VERSION" cpu)"; then
+      left "release $REL_TAG has no $VARIANT build; installing the CPU build instead"
+      VARIANT=cpu; REL_ASSET=$(asset_name "$REL_VERSION" cpu)
+    fi
+  fi
   if ! printf '%s\n' "$names" | grep -qxF "$REL_ASSET"; then
     printf '   ! release %s has no %s. Assets: %s\n' "$REL_TAG" "$REL_ASSET" "$(printf '%s ' $names)"
     return 1
@@ -134,12 +159,18 @@ place_mac_app() {  # source .app
   APP_PATH="$dest"
   did "installed $dest"
 }
-place_linux_app() {  # source AppImage
+place_linux_app() {  # source AppImage, version
   mkdir -p "$HOME/.local/bin"
   quit_app
   install -m 755 "$1" "$HOME/.local/bin/dixi" || die "could not copy to ~/.local/bin"
   APP_PATH="$HOME/.local/bin/dixi"; APP_BIN="$APP_PATH"
-  did "installed $APP_PATH"
+  remember_build "$VARIANT" "$2"
+  did "installed $APP_PATH ($VARIANT build)"
+  if [ "$VARIANT" = cuda ] && ! nvidia-smi >/dev/null 2>&1; then
+    left "the CUDA build needs the NVIDIA driver (nvidia-smi does not answer); until then Dixi runs on the CPU"
+  elif [ "$VARIANT" = vulkan ] && ! ldconfig -p 2>/dev/null | grep -q 'libvulkan\.so\.1'; then
+    left "the Vulkan build needs the Vulkan loader: sudo apt install libvulkan1 mesa-vulkan-drivers; until then Dixi runs on the CPU"
+  fi
   if ! { ldconfig -p 2>/dev/null | grep -q 'libfuse.so.2'; }; then
     left "AppImages need FUSE 2: sudo apt install libfuse2 (Ubuntu 22.04: libfuse2; 24.04: libfuse2t64)"
   fi
@@ -156,20 +187,35 @@ if [ "$FROM_SOURCE" = 1 ]; then
     [ -z "$missing" ] || die "build packages missing: sudo apt install$missing"
   fi
   [ "$OS" = mac ] && ! xcode-select -p >/dev/null 2>&1 && die "Xcode command line tools missing: xcode-select --install"
-  echo "   building from source: node_modules ~250 MB, build output ~4 GB in app/src-tauri/target,"
+  # A GPU build needs its SDK. Asked for with --gpu, a missing SDK stops the install; picked
+  # automatically, it falls back to the CPU build.
+  need=""
+  case "$VARIANT" in
+    cuda) command -v nvcc >/dev/null || need="the CUDA toolkit (nvcc, from developer.nvidia.com/cuda-downloads)" ;;
+    vulkan) { command -v glslc >/dev/null && dpkg -s libvulkan-dev >/dev/null 2>&1; } || need="sudo apt install libvulkan-dev glslc" ;;
+  esac
+  if [ -n "$need" ]; then
+    [ -n "$GPU_ARG" ] && die "the $VARIANT build needs $need, or use --gpu cpu"
+    left "building the CPU build: the $VARIANT build needs $need"; VARIANT=cpu
+  fi
+  features=""; case "$VARIANT" in cuda|vulkan) features="--features gpu-$VARIANT" ;; esac
+  echo "   building from source${features:+ ($VARIANT)}: node_modules ~250 MB, build output ~4 GB in app/src-tauri/target,"
   echo "   first build 10-20 minutes (it compiles llama.cpp and the speech model runtime)."
-  ( cd "$SKILL_DIR/app" && npm ci && npm run tauri build ) || die "build failed (output above)"
+  ( cd "$SKILL_DIR/app" && npm ci && npm run tauri build -- $features ) || die "build failed (output above)"
+  src_version=$(sed -nE 's/^version = "([^"]+)".*/\1/p' "$SKILL_DIR/app/src-tauri/Cargo.toml" | head -1)
   case "$OS" in
     mac) built=$(ls -d "$SKILL_DIR"/app/src-tauri/target/release/bundle/macos/*.app 2>/dev/null | head -1)
          [ -n "$built" ] || die "build finished but no .app in app/src-tauri/target/release/bundle/macos"
          place_mac_app "$built" ;;
     linux) built=$(ls -t "$SKILL_DIR"/app/src-tauri/target/release/bundle/appimage/*.AppImage 2>/dev/null | head -1)
          [ -n "$built" ] || die "build finished but no AppImage in app/src-tauri/target/release/bundle/appimage"
-         place_linux_app "$built" ;;
+         place_linux_app "$built" "$src_version" ;;
   esac
 else
   installed_ver=""; app_installed && installed_ver=$(app_version)
-  if app_installed && [ "$UPDATE" = 0 ] && [ -z "$WANT_VERSION" ]; then
+  variant_change=0
+  [ "$OS" = linux ] && [ -n "$GPU_ARG" ] && [ "$GPU_ARG" != "$INSTALLED_VARIANT" ] && variant_change=1
+  if app_installed && [ "$UPDATE" = 0 ] && [ -z "$WANT_VERSION" ] && [ "$variant_change" = 0 ]; then
     skip "app installed at $APP_PATH${installed_ver:+ (version $installed_ver)}; --update checks for a newer release"
   elif ! resolve_release; then
     if app_installed; then left "no release found on github.com/$REPO; kept the installed app"
@@ -180,8 +226,8 @@ else
       if [ "$MIGRATE" = 1 ] || [ "$LAUNCH" = 0 ]; then left "continuing without the app (install it later with a release or --from-source)"
       else exit 1; fi
     fi
-  elif app_installed && [ "$installed_ver" = "$REL_VERSION" ]; then
-    skip "app $installed_ver is the release version"
+  elif app_installed && [ "$installed_ver" = "$REL_VERSION" ] && { [ "$OS" = mac ] || [ "$VARIANT" = "$INSTALLED_VARIANT" ]; }; then
+    skip "app $installed_ver is the release version${VARIANT:+ ($VARIANT build)}"
   else
     echo "   downloading $REL_ASSET ($REL_TAG)..."
     file=$(download_asset) || die "download failed: https://github.com/$REPO/releases/download/$REL_TAG/$REL_ASSET"
@@ -193,9 +239,10 @@ else
         [ -n "$src" ] || { hdiutil detach "$mnt" >/dev/null; die "no .app inside $REL_ASSET"; }
         place_mac_app "$src"
         hdiutil detach "$mnt" >/dev/null 2>&1 ;;
-      linux) place_linux_app "$file" ;;
+      linux) place_linux_app "$file" "$REL_VERSION" ;;
     esac
     [ -n "$installed_ver" ] && did "updated $installed_ver -> $REL_VERSION"
+    [ "$OS" = linux ] && [ "$INSTALLED_VARIANT" != unknown ] && [ "$INSTALLED_VARIANT" != "$VARIANT" ] && did "switched the $INSTALLED_VARIANT build for the $VARIANT build"
   fi
 fi
 # Re-detect so later steps see the binary

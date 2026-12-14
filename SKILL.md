@@ -1,6 +1,6 @@
 ---
 name: dixi-transcriber
-description: Install, verify and repair Dixi, a desktop app for local push-to-talk voice dictation into Claude Code (hold fn, speak, release; text is pasted and left on the clipboard). Dixi (macOS Apple silicon first, also Linux X11 and Windows) runs Cohere Transcribe 2 Nano for speech-to-text and a local Qwen3 4B model that fixes punctuation, turns spoken lists into numbered lists, applies self-corrections and honours a custom dictionary, all on-device, and migrates from the old Hammerspoon version. Use whenever the user wants to talk to Claude Code or dictate instead of typing, mentions another dictation app, voice input, speech to text, a microphone hotkey, the fn/Globe key, or says dictation is broken, pastes nothing, hears no sound, mangles words, or the fn key opens the emoji picker. Also use to tune the cleanup prompt, add words to the dictionary, change the hotkey, sounds or hold/toggle mode, read the dictation history, or move the setup to another machine.
+description: Install, verify and repair Dixi, a desktop app for local push-to-talk voice dictation into Claude Code (hold fn, speak, release; text is pasted and left on the clipboard). Dixi (macOS Apple silicon first, also Linux X11 and Windows) runs Cohere Transcribe 2 Nano for speech-to-text and a local Qwen3 4B model that fixes punctuation, turns spoken lists into numbered lists, applies self-corrections and honours a custom dictionary, all on-device, and migrates from the old Hammerspoon version. Use whenever the user wants to talk to Claude Code or dictate instead of typing, mentions another dictation app, voice input, speech to text, a microphone hotkey, the fn/Globe key, or says dictation is broken, pastes nothing, hears no sound, mangles words, or the fn key opens the emoji picker. Also use to tune the cleanup prompt, add words to the dictionary, change the hotkey, sounds or hold/toggle mode, read the dictation history, move the setup to another machine, or pick the right build for a GPU (CUDA, Vulkan or CPU) on Linux or Windows.
 ---
 
 # dixi-transcriber
@@ -21,6 +21,7 @@ by the raw transcript, so a dictation is never lost.
 | Where it shows | tray icon in the menu bar, a small pill at the bottom of the screen while recording |
 | Data | `~/voice-dictate/`: `settings.toml`, `cleanup_prompt.md`, `dictionary.txt`, `corrections.txt`, `history.jsonl`, `app.log` |
 | Models | `~/voice-dictate/models/*.gguf` (528 MB + 2.50 GB) |
+| Build variant | macOS: Metal. Linux and Windows: `cpu`, `cuda` or `vulkan`; on Linux `install.sh` records it in `~/voice-dictate/installed-build.txt` |
 | Sources in this skill | `app/` (Tauri 2 + Svelte 5), built by `.github/workflows/release.yml` |
 
 ## Workflow
@@ -35,16 +36,19 @@ never redo work that is already done or guess at what is broken.
    before anything else. When it prints nothing, say nothing about it. `--always` reprints it on
    request.
 1. **Diagnose:** `bash ~/.claude/skills/dixi-transcriber/scripts/doctor.sh`
-   - Exit 2: an OS the scripts do not manage. On Windows tell the user to run
-     `Dixi_<version>_x64-setup.exe` from the latest GitHub release by hand (it installs to
-     `%LOCALAPPDATA%\Programs\Dixi`; data in `%USERPROFILE%\voice-dictate`).
+   - Exit 2: an OS the scripts do not manage. On Windows the user installs by hand from the latest
+     GitHub release (it installs to `%LOCALAPPDATA%\Programs\Dixi`; data in
+     `%USERPROFILE%\voice-dictate`). Choose the build with them first, see "Choosing the GPU build".
    - Exit 0: everything works. Tell the user so in two lines and stop. Do not reinstall anything.
    - Exit 1: read the `PROBLEM` and `warn` lines. They name the fix for each item.
    What it checks with the app: installed and version, running, the data folder (settings.toml and
    whether onboarding finished, cleanup_prompt.md, dictionary, corrections, history), both model
    files at their exact sizes (partial downloads are named), start at login (LaunchAgent or login
    item on macOS, `~/.config/autostart` on Linux), the macOS fn key setting, Wayland on Linux, and
-   one "legacy pieces found" line when the old Hammerspoon version is still on disk. macOS
+   one "legacy pieces found" line when the old Hammerspoon version is still on disk. It also names
+   the installed build (Metal, cpu, cuda, vulkan) and runs the app's `--selftest` once to read the
+   backend it really uses (5 to 20 s; `--quick` skips it). A GPU build running on the CPU is a
+   `warn` with the app's reason. macOS
    permissions cannot be read by a script; the doctor says so, and the app's tray status line shows
    "Accessibility needed" when one is missing.
 2. **Install or repair:** `bash ~/.claude/skills/dixi-transcriber/scripts/install.sh`
@@ -57,6 +61,8 @@ never redo work that is already done or guess at what is broken.
      the app. First launch opens the setup window. Warn the user that the download takes several
      minutes; run it in the background if the session allows.
    - `--update` replaces the app when the release is newer. `--version 0.2.0` picks a release.
+   - On Linux it picks the GPU build (one `## GPU build` line says which and why) and `--update`
+     keeps the one installed; `--gpu cuda|vulkan|cpu` overrides. See "Choosing the GPU build".
    - On macOS every install or update first removes the old app, its login item and its permission
      entries (grants are tied to the build's signature, and a stale entry looks on but does nothing),
      so after an update the user grants Accessibility and Microphone again. Say so before running it.
@@ -85,6 +91,28 @@ never redo work that is already done or guess at what is broken.
    Then ask the user to hold fn, say a sentence, and release: a start tone, the pill at the bottom
    of the screen shows the level, a stop tone, text appears.
 
+## Choosing the GPU build
+
+macOS builds always run on the GPU through Metal; there is nothing to choose. Linux and Windows
+releases come in three builds: `cuda` (NVIDIA, 6 GB or more of video memory), `vulkan` (any other
+GPU: AMD, Intel, a smaller NVIDIA card) and `cpu` (no GPU; suggest turning cleanup off, which takes
+seconds on a CPU). Both models move to the GPU in the GPU builds.
+
+- **Linux:** `install.sh` walks that ladder itself: `nvidia-smi` reports a card with 6 GB or more,
+  then cuda; else `vulkaninfo --summary` (or `lspci` plus the `libvulkan.so.1` loader) shows a real
+  GPU, then vulkan; else cpu. Pass `--gpu cuda|vulkan|cpu` when the user wants another one, for
+  example `install.sh --update --gpu vulkan` after a CUDA driver problem. The choice is kept for
+  later `--update` runs. The `.deb` is the CPU build only.
+- **Windows** (no installer script): run the ladder by hand in PowerShell. `nvidia-smi
+  --query-gpu=name,memory.total --format=csv` shows an NVIDIA card and its memory; 6 GB or more
+  means `Dixi_<version>_x64-cuda-setup.exe`. Otherwise `Get-CimInstance Win32_VideoController |
+  Select-Object Name` lists the adapters (its AdapterRAM stops at 4 GB, so do not use it for the
+  memory); a real GPU means `Dixi_<version>_x64-vulkan-setup.exe`, and only "Microsoft Basic
+  Display Adapter" means `Dixi_<version>_x64-setup.exe`. Switching builds is uninstall, then install.
+- **Verify:** the doctor's `backend:` line, or About in the app ("CUDA · NVIDIA GeForce RTX 4070").
+  `dixi --selftest <wav>` and `dixi --clean "text"` print `"backend"` in their JSON. A GPU build
+  that could not start the GPU reports the CPU and the reason; it still dictates.
+
 ## The app, briefly
 
 - **Tray menu** (menu bar icon; 🎙 ready, 🔴 recording, ⏳ transcribing on macOS): status line,
@@ -108,6 +136,19 @@ Run the doctor, then open `references/troubleshooting.md` and find the symptom (
 sound, pill never appears, sounds but no paste, emoji picker opens, text mangled, wrong window,
 Wayland). Each entry gives the cause and the exact fix. The most common: Accessibility reset after a
 macOS update, Microphone never granted, or the app not running.
+GPU symptoms (Linux and Windows):
+
+- **GPU build, but the doctor or About says CPU.** Read the reason in the doctor's `warn` line or in
+  About. Check Settings > GPU is not Off (`gpu = "Off"` in settings.toml forces the CPU). Then the
+  two cases below.
+- **CUDA driver too old** (reason mentions the driver version or "insufficient driver"). The CUDA
+  build needs NVIDIA driver 525 or later; `nvidia-smi` shows the installed one. Update the driver
+  and restart Dixi, or switch to the Vulkan build (`install.sh --update --gpu vulkan`).
+- **Vulkan not found** (no loader or no device). Linux: `sudo apt install libvulkan1
+  mesa-vulkan-drivers` (NVIDIA cards need the NVIDIA driver), then `vulkaninfo --summary` must list
+  the GPU, not only llvmpipe. Windows: install the GPU maker's current driver. Or switch to the CPU
+  build (`install.sh --update --gpu cpu`) and suggest cleanup off.
+
 For "it wrote X when I said Y", read the last lines of `~/voice-dictate/history.jsonl`: `raw` shows
 what the speech model heard and `text` what the cleanup made of it, so you can tell which one to fix
 (dictionary or prompt for the cleanup; speaking slower or raw mode for the speech model).
@@ -154,6 +195,6 @@ prompt shipped to new installs is `assets/cleanup_prompt.txt` in this skill.
 
 ## Reporting back
 
-Say what the doctor found, what the installer did (its `+` lines), what the test showed
+Say what the doctor found (including the build and the backend in use), what the installer did (its `+` lines), what the test showed
 (transcript and timings, or that it waited for a real dictation), and the manual steps still
 pending. Plain words, no log dumps.
