@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "macOS": {
+      "frameworks": [
+        "native/libtranscribe.0.6.dylib",
+        "native/libggml.1.dylib",
+        "native/libggml-base.1.dylib",
+        "native/libggml-cpu.1.dylib",
+        "native/libggml-metal.1.dylib"
+      ]
+    }
+  }
+}

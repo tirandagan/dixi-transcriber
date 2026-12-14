@@ -5,7 +5,92 @@ const COMMANDS: &[&str] = &[
     "open_permission_settings", "capture_hotkey", "test_recording", "set_paused", "open_main", "quit",
 ];
 
+use std::path::{Path, PathBuf};
+
+/// transcribe-cpp is built `shared` (see Cargo.toml): libtranscribe and its own ggml are shared
+/// libraries, so they never collide with llama-cpp-sys-2's static ggml. Copy the ones the loader
+/// asks for (each under its install name / SONAME) next to the binary, for `cargo run` and
+/// `--selftest`, and into `native/`, which the per-OS tauri.*.conf.json files bundle:
+/// macOS Contents/Frameworks, Linux /usr/lib/Dixi (AppImage and deb), Windows next to dixi.exe.
+fn stage_transcribe_libs() {
+    println!("cargo:rerun-if-env-changed=DEP_TRANSCRIBE_RUNTIME_DIR");
+    let Some(runtime) = std::env::var_os("DEP_TRANSCRIBE_RUNTIME_DIR").map(PathBuf::from) else {
+        panic!("DEP_TRANSCRIBE_RUNTIME_DIR unset: transcribe-cpp must be built with the `shared` feature");
+    };
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let is_lib = |name: &str| match os.as_str() {
+        "macos" => name.ends_with(".dylib"),
+        "windows" => name.ends_with(".dll"),
+        _ => name.contains(".so"),
+    };
+    // The loadable name: a real file is wanted under the name of the symlink pointing straight at it
+    // (libggml.1.dylib -> libggml.1.1.0.dylib, libggml.so.1 -> libggml.so.1.1.0); a file nothing
+    // points at (every Windows DLL) under its own name. The unversioned dev symlinks are skipped.
+    let entries: Vec<PathBuf> = std::fs::read_dir(&runtime)
+        .unwrap_or_else(|e| panic!("read {}: {e}", runtime.display()))
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(is_lib))
+        .collect();
+    let mut wanted: Vec<(PathBuf, String)> = Vec::new();
+    for real in entries.iter().filter(|p| !p.is_symlink()) {
+        let real_name = real.file_name().unwrap().to_str().unwrap().to_string();
+        let alias = entries.iter().find(|l| {
+            l.is_symlink() && std::fs::read_link(l).is_ok_and(|t| t.file_name().and_then(|n| n.to_str()) == Some(real_name.as_str()))
+        });
+        let name = alias.map_or(real_name, |l| l.file_name().unwrap().to_str().unwrap().to_string());
+        wanted.push((real.clone(), name));
+    }
+    assert!(!wanted.is_empty(), "no shared libraries under {}", runtime.display());
+
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let native = manifest.join("native");
+    let _ = std::fs::remove_dir_all(&native);
+    std::fs::create_dir_all(&native).expect("create native/");
+    // The profile dir (target/<profile>, or target/<triple>/<profile>) is the parent of OUT_DIR's `build`.
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let profile = out.ancestors().find(|a| a.file_name().is_some_and(|n| n == "build")).and_then(Path::parent);
+    for (src, name) in &wanted {
+        copy(src, &native.join(name));
+        if let Some(profile) = profile {
+            copy(src, &profile.join(name));
+        }
+    }
+
+    // bundle.macOS.frameworks takes no globs: fail here, not in a broken .app, when a version bump
+    // renames a library.
+    if os == "macos" {
+        let conf = std::fs::read_to_string(manifest.join("tauri.macos.conf.json")).expect("read tauri.macos.conf.json");
+        for (_, name) in &wanted {
+            assert!(conf.contains(&format!("\"native/{name}\"")), "add native/{name} to bundle.macOS.frameworks in tauri.macos.conf.json");
+        }
+    }
+    println!("cargo:rerun-if-changed=tauri.macos.conf.json");
+
+    match os.as_str() {
+        "macos" => {
+            println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
+            println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path");
+        }
+        "linux" => {
+            println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../lib/Dixi");
+            println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
+            // ELF interposition: an executable exports any symbol a linked shared library also
+            // references, so llama's static ggml_* would override libggml.so's for libtranscribe.
+            // Keep every symbol that comes from a static archive out of the dynamic symbol table.
+            println!("cargo:rustc-link-arg=-Wl,--exclude-libs,ALL");
+        }
+        _ => {}
+    }
+}
+
+fn copy(src: &Path, dst: &Path) {
+    let _ = std::fs::remove_file(dst);
+    std::fs::copy(src, dst).unwrap_or_else(|e| panic!("copy {} -> {}: {e}", src.display(), dst.display()));
+}
+
 fn main() {
+    stage_transcribe_libs();
     // ggml-metal uses `@available` checks, which clang compiles to `__isPlatformVersionAtLeast`
     // from its runtime library; rustc links with -nodefaultlibs, so point at Xcode's copy.
     #[cfg(target_os = "macos")]

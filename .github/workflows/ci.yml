@@ -1,5 +1,6 @@
-# Fast checks on every push: type-check the Svelte front end and cargo check the Rust core.
-# macOS only (Apple silicon, the primary target); the full three-platform build runs in release.yml.
+# Checks on every push: type-check the Svelte front end and cargo check the Rust core on macOS
+# (Apple silicon, the primary target), and build the release binary and bundle on Linux and Windows,
+# where the link (two ggml copies, see app/ARCHITECTURE.md "Native libraries") is the fragile part.
 name: ci
 
 on:
@@ -40,3 +41,77 @@ jobs:
         run: |
           mkdir -p ../build   # tauri::generate_context! wants frontendDist to exist
           cargo check
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+            bundles: deb,appimage
+          - platform: windows-latest
+            bundles: nsis
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux build packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev cmake libclang-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "app/src-tauri -> target"
+
+      - name: npm ci
+        working-directory: app
+        run: npm ci
+
+      - name: cargo check --release
+        working-directory: app/src-tauri
+        shell: bash
+        run: |
+          mkdir -p ../build
+          cargo check --release
+
+      - name: cargo build --release
+        working-directory: app/src-tauri
+        run: cargo build --release
+
+      - name: One ggml per image
+        working-directory: app/src-tauri
+        shell: bash
+        run: |
+          ls -la native
+          if [ "$RUNNER_OS" = Linux ]; then
+            # llama's static ggml must not be exported, or it would interpose libtranscribe's libggml.
+            if nm -D --defined-only target/release/dixi | grep -w 'ggml_[a-z_0-9]*'; then
+              echo "::error::dixi exports ggml symbols"; exit 1
+            fi
+            ! ldd target/release/dixi | tee /dev/stderr | grep 'not found'
+          else
+            ls target/release/*.dll
+          fi
+
+      - name: Bundle
+        working-directory: app
+        run: npm run tauri build -- --bundles ${{ matrix.bundles }}
+
+      - name: Bundled binary finds its libraries
+        if: runner.os == 'Linux'
+        working-directory: app/src-tauri/target/release/bundle
+        run: |
+          deb=$(ls deb/*.deb | head -1)
+          mkdir x && dpkg -x "$deb" x
+          ls x/usr/lib/Dixi
+          ! ldd x/usr/bin/dixi | tee /dev/stderr | grep 'not found'
