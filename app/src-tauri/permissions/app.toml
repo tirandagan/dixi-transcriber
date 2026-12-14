@@ -1,0 +1,16 @@
+# App command permissions (commands defined in src/commands.rs).
+
+[[permission]]
+identifier = "allow-app-commands"
+description = "Every Dixi command, for the main window."
+commands.allow = [
+  "get_status", "get_settings", "set_settings", "list_history", "acknowledge", "copy_text",
+  "paste_again", "teach", "reload_rules", "get_dictionary", "set_dictionary", "get_corrections",
+  "set_corrections", "get_prompt", "set_prompt", "run_eval", "download_models", "check_permissions",
+  "open_permission_settings", "capture_hotkey", "test_recording", "set_paused", "open_main", "quit",
+]
+
+[[permission]]
+identifier = "allow-get-status"
+description = "Read-only status, for the pill."
+commands.allow = ["get_status"]

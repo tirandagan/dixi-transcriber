@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pill",
+  "description": "Floating pill: listens to dictation-state and audio-level, reads status.",
+  "windows": ["pill"],
+  "permissions": [
+    "core:event:default",
+    "core:app:default",
+    "allow-get-status"
+  ]
+}

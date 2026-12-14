@@ -1,60 +1,81 @@
-# voice-dictate
+# Dixi
 
-<a href="https://github.com/tirandagan/voice-dictate"><img src="./docs/cover.webp" width="600" alt="Voice Dictate: hold fn, speak, release. Talk to Claude Code with local models, no subscription." /></a>
+Dixi is push-to-talk dictation for people who talk to Claude Code. Hold **fn**, speak, let go:
+your words land in the terminal, cleaned up and ready to send.
 
-Talk to Claude Code instead of typing. Hold **fn**, speak, let go: your words appear in the terminal,
-cleaned up and ready to send.
+A dictation app became very popular with coders who talk to AI assistants. Speaking is faster
+than typing, and the app cleaned the words up nicely: fillers gone, punctuation in, a rambling
+sentence turned into a tidy request. It was a subscription, and the audio and the text were sent
+to a server, where they were stored and used.
 
-## Why
+Dixi does the same job with nothing leaving the machine. The speech model and the cleanup model
+run on your own GPU. There is no account, no server and no subscription, and it works on a plane.
+Speech takes 30 to 50 ms per utterance and cleanup 0.15 to 0.45 s on an M-series Mac, so the text
+appears about when you expect it.
 
-- **No subscription.** Does what Wispr Flow and similar tools charge $10 to $15 a month for, free.
-- **Everything stays on your Mac.** Speech recognition and cleanup run on the Apple GPU. Nothing you
-  say leaves the machine, and it works offline.
-- **Fast.** About 0.1 s to transcribe, under half a second more to clean up.
-- **You own the cleanup.** The system prompt that turns rambling speech into a tidy message is a text
-  file. Change it and the tool behaves the way you want.
-- **It learns your words.** Names, emails and jargon it gets wrong once, it gets right afterwards.
+The models are Cohere Transcribe 2 Nano (450M parameters, Apache 2.0) for speech and
+Qwen3-4B-Instruct-2507 (Q4_K_M GGUF) for cleanup, both run through llama.cpp-family runtimes.
+Dixi learns names from your corrections, and the cleanup rules are a Markdown file you can edit.
+It is written in Rust with Tauri and released under MIT.
+
+<a href="https://github.com/tirandagan/dixi-transcriber"><img src="./docs/cover.webp" width="600" alt="Dixi: hold fn, speak, release. Talk to Claude Code with local models, no subscription." /></a>
 
 ## Install
 
 Open Claude Code (any folder) and say:
 
-> Set up voice dictation from https://github.com/tirandagan/voice-dictate
+> Set up voice dictation from https://github.com/tirandagan/dixi-transcriber
 
-That is the whole install. Claude fetches this repo, puts the skill in `~/.claude/skills/voice-dictate`,
-checks what is already on your Mac, installs only what is missing (Hammerspoon, sox, a Python
-environment and about 3.5 GB of models), runs a test, and tells you the two permissions macOS makes
-you grant by hand: Accessibility and Microphone for Hammerspoon. Requires macOS on Apple silicon and
-[Homebrew](https://brew.sh). First install takes a few minutes.
+That is the whole install. Claude fetches this repo, puts the skill in `~/.claude/skills/dixi-transcriber`,
+checks what is already on your machine, installs the **Dixi** app from the latest release and
+about 3 GB of models, runs a test, and tells you the two permissions macOS makes you grant by hand:
+Accessibility and Microphone for Dixi. Runs on macOS with Apple silicon; Linux (X11) and
+Windows builds are on the releases page. First install takes a few minutes, mostly the model download.
+
+Users of the earlier Hammerspoon version run `scripts/install.sh --migrate`; the dictionary,
+corrections, history and cleanup prompt carry over.
 
 <details>
 <summary>Instructions for Claude (and for installing by hand)</summary>
 
-1. `git clone https://github.com/tirandagan/voice-dictate ~/.claude/skills/voice-dictate`
-   (if the folder exists, `git -C ~/.claude/skills/voice-dictate pull` instead).
-2. Read `~/.claude/skills/voice-dictate/SKILL.md` and follow its workflow: `scripts/banner.sh`,
-   `scripts/doctor.sh`, then `scripts/install.sh` for whatever the doctor reports missing, then
-   `scripts/test.sh`. Relay the manual permission steps to the user.
+1. `git clone https://github.com/tirandagan/dixi-transcriber ~/.claude/skills/dixi-transcriber`
+   (if the folder exists, `git -C ~/.claude/skills/dixi-transcriber pull` instead).
+2. Read `~/.claude/skills/dixi-transcriber/SKILL.md` and follow its workflow: `scripts/banner.sh`,
+   `scripts/doctor.sh`, then `scripts/install.sh` for whatever the doctor reports missing (add
+   `--migrate` when it reports legacy pieces), then `scripts/test.sh`. Relay the manual
+   permission steps to the user.
 3. From the next session on, the skill is registered and "set up voice dictation", "fix my
    dictation" or "add X to my dictation dictionary" trigger it directly.
 </details>
+
+## Minimum requirements for decent performance
+
+| Platform | Needs | Notes |
+|---|---|---|
+| macOS | Apple silicon (M1 or later), 16 GB unified memory, macOS 13 or later | Speech and cleanup both run on the GPU through Metal. The timings in this README were measured on this setup. |
+| Windows 11 x64 | 16 GB RAM, and either an NVIDIA GPU with 6 GB or more VRAM for the CUDA build, or CPU only | On CPU alone, speech is still quick but cleanup takes a few seconds. You may prefer cleanup off; the raw transcript is pasted instead. |
+| Linux x86_64 | 16 GB RAM, an X11 session (Wayland is best effort), same GPU or CPU note as Windows | Wayland limits global hotkeys and synthetic paste. The text is always on the clipboard. |
+
+Allow about 4 GB of free disk for the two models and the app. While Dixi runs, the models take
+about 3 GB of memory. On an 8 GB machine speech works, but cleanup is tight: the cleanup model
+competes with everything else you have open, and turning it off is a reasonable choice.
 
 ## Features
 
 | Feature | How to use it |
 |---|---|
-| **Push to talk** | Hold fn, speak, release. You hear a tick when recording starts and a pop when it stops. The text is pasted where your cursor is and stays on the clipboard. Press Return to send it to Claude. |
+| **Push to talk** | Hold fn (Right Ctrl on Linux and Windows), speak, release. A tone when recording starts and stops, and a small pill at the bottom of the screen shows your level. The text is pasted where your cursor is and stays on the clipboard. Press Return to send it to Claude. |
 | **Cleanup** | Fillers go, punctuation comes, "first... second... third" becomes a numbered list, and "take three, no I meant two" becomes "take two". It never answers a question you dictated; it only writes it down. |
-| **Raw mode** | 🎙 menu > untick *Clean up with AI* to paste exactly what was heard. |
-| **Custom dictionary** | 🎙 menu > *Edit dictionary*: one name or term per line, spelled your way. Then *Reload dictionary & prompt*. |
-| **Learn from a mistake** | 🎙 menu > *Correct last dictation...*, fix the text, press *Learn*. The fix applies to every future dictation. Or tell Claude: "dictation wrote Tyrone, I meant Tiran". |
-| **Your own cleanup rules** | 🎙 menu > *Edit cleanup prompt*, then *Reload dictionary & prompt*. Tell it to write British English, keep every "um", or never make lists. |
-| **Toggle mode** | For long dictations: set `TOGGLE_MODE = true` in `~/.hammerspoon/voice-dictate.lua`, *Reload config*. Tap fn to start, tap to stop, Escape to cancel. |
-| **History** | 🎙 menu > *Open history*: every dictation with what was heard and what was pasted. |
-| **Other languages** | 14 languages, or auto-detect: set `DICTATE_LANGUAGE` in `~/Library/LaunchAgents/com.voice-dictate.server.plist` (or ask Claude). |
+| **Raw mode** | Tray menu > untick *Clean up with AI* to paste exactly what was heard. |
+| **Board** | Every dictation: what was heard, what was pasted, and what the cleanup changed. Tray > *Open Dixi*. |
+| **Learn from a mistake** | Tray > *Correct last dictation…*, fix the text, press *Learn*. The fix applies to every future dictation. Or tell Claude: "dictation wrote Tyrone, I meant Tiran". |
+| **Custom dictionary** | Tray > *Words & corrections*: one name or term per line, spelled your way. |
+| **Your own cleanup rules** | Tray > *Rules*: edit the prompt (`~/voice-dictate/cleanup_prompt.md`) and run the 13 test cases against it. Tell it to write British English, keep every "um", or never make lists. |
+| **Toggle mode** | For long dictations: tray > *Tap to toggle*. Tap to start, tap to stop, Escape to cancel. |
+| **Settings** | Hotkey, cues, language (14, or auto-detect), clean or verbatim, paste or clipboard only, start at login. Stored in `~/voice-dictate/settings.toml`. |
 | **Spoken punctuation** | "new paragraph", "period", "comma", and emails as "name at domain dot com". |
 
-Menu bar icon: 🎙 ready · 🔴 recording · ⏳ transcribing.
+Tray icon: 🎙 ready · 🔴 recording · ⏳ transcribing.
 
 ## Things to say to Claude
 
@@ -68,34 +89,88 @@ Menu bar icon: 🎙 ready · 🔴 recording · ⏳ transcribing.
 - "Switch dictation to toggle mode"
 - "Set dictation to auto-detect the language"
 - "Show me my last five dictations"
-- "Move my dictation setup to this new Mac"
+- "Move my dictation setup to this new machine"
 
 ## Troubleshooting
 
-Ask Claude first; the skill has a doctor that finds the broken piece and names the fix. The usual ones:
+Ask Claude first; the skill has a doctor that finds the broken piece and names the fix. The usual ones, Mac first:
 
 | Symptom | Fix |
 |---|---|
-| Holding fn does nothing, no sound | System Settings > Privacy & Security > **Accessibility** > turn on Hammerspoon, then 🎙 menu > *Reload config*. This permission resets after some macOS updates. |
+| No tray icon | The app is not running: open Dixi (or `open -a Dixi`). On a notched Mac it may be hidden behind the notch; hide some other menu bar icons. |
+| Holding fn does nothing, no tone, no pill | System Settings > Privacy & Security > **Accessibility** (and Input Monitoring, if listed) > turn on Dixi. This permission resets after some macOS updates. The tray status line says "Accessibility needed" when it is missing. |
 | fn also opens the emoji picker or Apple dictation | System Settings > Keyboard > *Press 🌐 key to* > **Do Nothing**. The installer sets this; log out and in if it did not stick. |
-| Tick and pop, but nothing pasted | System Settings > Privacy & Security > **Microphone** > turn on Hammerspoon. Also quit Wispr Flow or any other tool listening for fn. |
-| "Dictation failed (0)" | The server is starting (about 15 s after login) or down. 🎙 menu > *Server status*, then *Restart server*. |
-| ⏳ stays on | 🎙 menu > *Reload config*. |
+| Tones and pill, but nothing pasted | System Settings > Privacy & Security > **Microphone** > turn on Dixi. Also quit any other dictation tool that listens for fn. |
+| Every dictation pastes twice | The old version is still loaded. Ask Claude to migrate, or run `scripts/install.sh --migrate`. |
 | Text lands in the wrong window | It pastes where the keyboard focus is. Click the terminal first; the text is still on the clipboard. |
-| It keeps misspelling a name | 🎙 menu > *Correct last dictation...* once, or ask Claude to teach it. |
+| It keeps misspelling a name | Tray > *Correct last dictation…* once, or ask Claude to teach it. |
+| Windows or Linux on CPU: cleanup takes seconds | Expected without a GPU. Tray > untick *Clean up with AI*, or install the CUDA build if you have an NVIDIA card. |
+| Linux: hotkey or paste flaky | Wayland limits global hotkeys and synthetic keystrokes. Log in with an X11 session; the text is always on the clipboard. |
 
 Run the checks yourself:
 
 ```bash
-bash ~/.claude/skills/voice-dictate/scripts/doctor.sh    # what is wrong and how to fix it
-bash ~/.claude/skills/voice-dictate/scripts/test.sh      # end-to-end check with a test clip
+bash ~/.claude/skills/dixi-transcriber/scripts/doctor.sh    # what is wrong and how to fix it
+bash ~/.claude/skills/dixi-transcriber/scripts/test.sh      # end-to-end check with a test clip
 ```
 
 ## Under the hood
 
-Speech: [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano).
-Cleanup: Qwen3 4B through [MLX](https://github.com/ml-explore/mlx-lm). Hotkey and paste:
-[Hammerspoon](https://www.hammerspoon.org). The cleanup prompt borrows its "the speaker is never
-talking to you" framing from [OpenWhispr](https://github.com/OpenWhispr/openwhispr).
+The app is [Tauri 2](https://tauri.app) with a Rust core and a Svelte 5 front end (`app/`). One
+engine thread owns both models and serves each dictation as a job: audio in, raw transcript and
+cleaned text out, with timings and the list of changes the cleanup made. The hotkey is a global
+key listener, audio is captured and resampled to 16 kHz, and the result is put on the clipboard and
+pasted with Cmd+V (Ctrl+V elsewhere). Anything implausible from the cleanup (empty, runaway,
+duplicated, truncated) is replaced by the raw transcript, so a dictation is never lost.
+
+Everything the app knows lives as plain files in `~/voice-dictate/`: `settings.toml`,
+`cleanup_prompt.md`, `dictionary.txt`, `corrections.txt` (one `wrong -> right` per line),
+`history.jsonl` and the two models under `models/`. The companion Claude Code skill reads the same
+files to install, diagnose and repair. Releases are built by `.github/workflows/release.yml` on
+every `v*` tag: a DMG for Apple silicon, an AppImage for Linux, an installer for Windows.
+
+## The models, and why they work well locally
+
+[Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) does the
+listening. It is a 450-million-parameter model, Apache 2.0, built as a FastConformer encoder with a
+small Transformer decoder and trained on 14 languages. The Q8_0 GGUF is 528 MB and transcribes a
+sentence in 30 to 50 ms on an M-series GPU. On the public ASR leaderboards its accuracy sits within
+a point of models four times its size, so for dictation there is nothing to gain from a bigger one.
+
+[Qwen3-4B-Instruct-2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) does the cleanup. It
+is a 4-billion-parameter instruction model in 4-bit GGUF, 2.5 GB on disk. It has one narrow,
+deterministic job: turn one transcript into clean text under a fixed set of rules. A small model
+with greedy decoding is enough for that, and faster than a large one. The rules prompt is computed
+once at startup and kept in the model's cache, so each dictation pays only for the words you spoke.
+It generates about 85 tokens a second on an M-series GPU, which is why cleanup takes a few tenths
+of a second.
+
+Local is possible now because both models are small enough to sit in a laptop's memory together,
+about 3 GB, and because they run on the GPU through llama.cpp-family runtimes: transcribe.cpp for
+speech and llama.cpp for text, with Metal on a Mac and CUDA or Vulkan elsewhere. The work is also
+the easy kind: short bursts of a few seconds, not a long conversation with a growing context.
+
+| Model | Size on disk | Memory | Time per dictation | License |
+|---|---|---|---|---|
+| Cohere Transcribe 2 Nano, Q8_0 GGUF | 528 MB | about 0.5 GB | 30 to 50 ms | Apache 2.0 |
+| Qwen3-4B-Instruct-2507, Q4_K_M GGUF | 2.5 GB | about 2.5 GB | 0.15 to 0.45 s | Apache 2.0 |
+
+Times are per utterance on an M-series Mac, measured with the engine's own command line on clips
+of 3 to 11 seconds.
+
+## License and author
 
 MIT. Made by Tiran Dagan <tiran@tirandagan.com>.
+
+## Acknowledgements
+
+- [Cohere](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) for Transcribe 2 Nano,
+  Apache 2.0, and [handy-computer](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf)
+  for the GGUF conversion.
+- The [Qwen team](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) for Qwen3-4B-Instruct-2507,
+  Apache 2.0, and [unsloth](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) for the GGUF.
+- [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) and
+  [llama.cpp](https://github.com/ggml-org/llama.cpp), the runtimes that make this run on a laptop
+  GPU. Both MIT.
+- [OpenWhispr](https://github.com/OpenWhispr/openwhispr), whose "the speaker is never talking to
+  you" framing the cleanup prompt borrows.

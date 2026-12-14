@@ -1,0 +1,108 @@
+# Build Dixi for macOS (Apple silicon, Metal), Linux (x86_64) and Windows (x86_64, CPU) on
+# every v* tag and attach the bundles to a GitHub release. The release starts as a draft and is
+# published only after all three builds are attached, so releases/latest never points at a partial
+# release. scripts/install.sh downloads these assets by name:
+#   Dixi_<ver>_aarch64.dmg   dixi_<ver>_amd64.AppImage   Dixi_<ver>_x64-setup.exe
+# CUDA (or Vulkan) builds for Windows/Linux are manual: `npm run tauri build -- --features cuda` on
+# a machine with the CUDA toolkit; CI runners have no GPU toolkit.
+# Signing: add APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_ID,
+# APPLE_PASSWORD and APPLE_TEAM_ID secrets to sign and notarize the macOS build; without them the app
+# is unsigned and install.sh clears the quarantine flag.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  create-release:
+    runs-on: ubuntu-22.04
+    outputs:
+      release_id: ${{ steps.draft.outputs.id }}
+    steps:
+      - name: Create the draft release (or reuse it on a re-run)
+        id: draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "Dixi $TAG" \
+              --notes "Install or update through Claude Code: say \"set up voice dictation\", or run scripts/install.sh from the skill. Hold fn (Right Ctrl on Windows/Linux), speak, release."
+          echo "id=$(gh api "repos/$GITHUB_REPOSITORY/releases" -q ".[] | select(.tag_name == \"$TAG\") | .id" | head -1)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-14
+            args: ""
+          - platform: ubuntu-22.04
+            args: "--bundles appimage,deb"
+          - platform: windows-latest
+            args: "--bundles nsis"
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux build packages
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev cmake libclang-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "app/src-tauri -> target"
+
+      - name: Install front-end dependencies
+        working-directory: app
+        run: npm ci
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          projectPath: app
+          tauriScript: npm run tauri
+          args: ${{ matrix.args }}
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check the asset names install.sh expects, then publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ver="${TAG#v}"
+          names=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')
+          echo "$names"
+          missing=0
+          for a in "Dixi_${ver}_aarch64.dmg" "dixi_${ver}_amd64.AppImage" "Dixi_${ver}_x64-setup.exe"; do
+            echo "$names" | grep -qxF "$a" || { echo "::error::missing asset $a"; missing=1; }
+          done
+          [ "$missing" = 0 ] || exit 1
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

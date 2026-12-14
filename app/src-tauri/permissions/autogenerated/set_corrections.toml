@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-corrections"
+description = "Enables the set_corrections command without any pre-configured scope."
+commands.allow = ["set_corrections"]
+
+[[permission]]
+identifier = "deny-set-corrections"
+description = "Denies the set_corrections command without any pre-configured scope."
+commands.deny = ["set_corrections"]

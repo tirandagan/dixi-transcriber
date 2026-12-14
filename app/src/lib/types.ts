@@ -1,0 +1,122 @@
+// TypeScript mirrors of the Rust structs in ARCHITECTURE.md (serde defaults: snake_case fields,
+// unit enum variants as strings, data variants as { Variant: payload }).
+
+export type Mode = "Hold" | "Toggle";
+export type Style = "Clean" | "Verbatim";
+export type ChangeSource = "Correction" | "Dictionary" | "Cleanup";
+export type PermState = "Granted" | "Denied" | "Unknown" | "NotNeeded";
+export type ModelKind = "Asr" | "Llm";
+
+export interface Hotkey { key: string }
+
+export interface Settings {
+  hotkey: Hotkey;
+  mode: Mode;
+  cues: boolean;
+  language: string;
+  cleanup: boolean;
+  transcript_style: Style;
+  paste: boolean;
+  pill: boolean;
+  autostart: boolean;
+  onboarded: boolean;
+}
+
+export interface Change { from: string; to: string; source: ChangeSource }
+
+export interface Outcome {
+  raw: string;
+  text: string;
+  fallback: string | null;
+  asr_ms: number;
+  clean_ms: number;
+  changes: Change[];
+}
+
+export interface HistoryEntry {
+  id: string;
+  ts: string;
+  raw: string;
+  text: string;
+  mode: "clean" | "raw" | "learn" | string;
+  fallback: string | null;
+  asr_ms: number;
+  clean_ms: number;
+  acknowledged: boolean;
+  changes: Change[];
+  pasted?: string | null;
+  corrected?: string | null;
+  corrections?: string[] | null;
+  terms?: string[] | null;
+  /** Microphone level (RMS, 0..1) sampled across the recording, about 48 values. Absent on older entries. */
+  levels?: number[] | null;
+}
+
+export interface LearnResult { corrections: string[]; terms: string[] }
+
+export type ModelStatus =
+  | "Missing"
+  | "Present"
+  | "Loading"
+  | "Loaded"
+  | { Downloading: { bytes: number; total: number } }
+  | { Failed: string };
+
+export interface Permissions {
+  accessibility: PermState;
+  input_monitoring: PermState;
+  microphone: PermState;
+}
+
+export interface Status {
+  state: string;
+  asr: ModelStatus;
+  llm: ModelStatus;
+  permissions: Permissions;
+  hotkey: Hotkey;
+  mode: Mode;
+  version: string;
+}
+
+export interface EvalCase { input: string; output: string; ms: number; fallback: string | null }
+
+export interface DictationStateEvent { state: string; text?: string | null; detail?: string | null }
+export interface ModelProgress { kind: ModelKind; bytes: number; total: number }
+
+export type Unlisten = () => void;
+
+/** Everything the UI can ask of the core. `api.ts` picks the Tauri or the mock implementation. */
+export interface Api {
+  get_status(): Promise<Status>;
+  get_settings(): Promise<Settings>;
+  set_settings(settings: Settings): Promise<Settings>;
+  list_history(limit: number, offset: number, filter?: string | null): Promise<HistoryEntry[]>;
+  acknowledge(id: string): Promise<void>;
+  copy_text(id: string): Promise<void>;
+  paste_again(): Promise<void>;
+  teach(pasted: string, corrected: string): Promise<LearnResult>;
+  reload_rules(): Promise<void>;
+  get_dictionary(): Promise<string[]>;
+  set_dictionary(terms: string[]): Promise<void>;
+  get_corrections(): Promise<[string, string][]>;
+  set_corrections(pairs: [string, string][]): Promise<void>;
+  get_prompt(): Promise<string>;
+  set_prompt(markdown: string): Promise<void>;
+  run_eval(): Promise<EvalCase[]>;
+  download_models(): Promise<void>;
+  check_permissions(): Promise<Permissions>;
+  open_permission_settings(which: string): Promise<void>;
+  capture_hotkey(): Promise<Hotkey>;
+  test_recording(): Promise<Outcome>;
+  set_paused(paused: boolean): Promise<void>;
+  open_main(route: string): Promise<void>;
+  quit(): Promise<void>;
+
+  onDictationState(cb: (e: DictationStateEvent) => void): Promise<Unlisten>;
+  onAudioLevel(cb: (rms: number) => void): Promise<Unlisten>;
+  onHistoryAdded(cb: (entry: HistoryEntry) => void): Promise<Unlisten>;
+  onLearned(cb: (result: LearnResult) => void): Promise<Unlisten>;
+  onModelProgress(cb: (p: ModelProgress) => void): Promise<Unlisten>;
+  onStatusChanged(cb: (s: Status) => void): Promise<Unlisten>;
+  onEvalProgress(cb: (c: EvalCase) => void): Promise<Unlisten>;
+}

@@ -1,0 +1,370 @@
+//! The `#[tauri::command]` layer: the IPC contract with the UI (names and shapes per
+//! ARCHITECTURE.md). Every command returns `Result<T, String>`.
+
+use serde::Serialize;
+use serde_json::json;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::cleanup::EvalCase;
+use crate::engine::{EngineMsg, LearnResult, Outcome};
+use crate::models::{ModelKind, ModelStatus};
+use crate::permissions::Permissions;
+use crate::settings::{Hotkey, Mode, Settings};
+use crate::state::{Msg, SharedState};
+use crate::store::HistoryEntry;
+
+#[derive(Serialize, Clone)]
+pub struct Status {
+    pub state: String,
+    pub asr: ModelStatus,
+    pub llm: ModelStatus,
+    pub permissions: Permissions,
+    pub hotkey: Hotkey,
+    pub mode: Mode,
+    pub version: String,
+}
+
+pub fn status(app: &AppHandle) -> Status {
+    let shared = app.state::<SharedState>();
+    let settings = shared.settings();
+    let (asr, llm) = shared.models.lock().unwrap().clone();
+    Status {
+        state: shared.state().name().to_string(),
+        asr,
+        llm,
+        permissions: crate::permissions::check(),
+        hotkey: settings.hotkey,
+        mode: settings.mode,
+        version: app.package_info().version.to_string(),
+    }
+}
+
+/// Emits `status-changed` and rebuilds the tray menu.
+pub fn emit_status(app: &AppHandle) {
+    let _ = app.emit("status-changed", json!({ "status": status(app) }));
+    crate::tray::refresh(app);
+}
+
+/// Shows the main window at a route ("/", "/words", "/?select=<id>&teach=1", ...).
+pub fn show_main(app: &AppHandle, route: &str) {
+    let Some(win) = app.get_webview_window("main") else { return };
+    let route = if route.starts_with('/') { route.to_string() } else { format!("/{route}") };
+    // Navigate relative to the window's own origin (dev server or the bundled assets).
+    match win.url().and_then(|u| u.join(&route).map_err(|e| tauri::Error::Anyhow(e.into()))) {
+        Ok(url) => {
+            let _ = win.navigate(url);
+        }
+        Err(e) => log::error!("open main {route}: {e}"),
+    }
+    let _ = win.show();
+    let _ = win.unminimize();
+    let _ = win.set_focus();
+}
+
+/// Saves new settings and applies whatever changed (hotkey, engine language/style, autostart).
+pub fn apply_settings(app: &AppHandle, new: Settings) -> Result<Settings, String> {
+    let shared = app.state::<SharedState>();
+    let old = shared.settings();
+    crate::settings::save(&shared.data_dir, &new)?;
+    *shared.settings.lock().unwrap() = new.clone();
+    if old.hotkey != new.hotkey {
+        if let Some(h) = shared.hotkey.lock().unwrap().as_ref() {
+            h.set_key(new.hotkey.clone());
+        }
+    }
+    if (old.language.as_str(), old.transcript_style, old.cleanup) != (new.language.as_str(), new.transcript_style, new.cleanup) {
+        shared.engine.send(EngineMsg::SetSettings(new.clone()));
+    }
+    if old.autostart != new.autostart || old.onboarded != new.onboarded {
+        apply_autostart(app, new.onboarded && new.autostart);
+    }
+    if !new.pill {
+        if let Some(w) = app.get_webview_window(crate::pill::LABEL) {
+            let _ = w.hide();
+        }
+    }
+    emit_status(app);
+    Ok(new)
+}
+
+fn apply_autostart(app: &AppHandle, on: bool) {
+    use tauri_plugin_autostart::ManagerExt;
+    let launcher = app.autolaunch();
+    let result = if on { launcher.enable() } else { launcher.disable() };
+    if let Err(e) = result {
+        log::warn!("autostart {}: {e}", if on { "enable" } else { "disable" });
+    }
+}
+
+/// Edits settings in place (used by the tray).
+pub fn update_settings(app: &AppHandle, f: impl FnOnce(&mut Settings)) {
+    let mut s = app.state::<SharedState>().settings();
+    f(&mut s);
+    if let Err(e) = apply_settings(app, s) {
+        log::error!("settings: {e}");
+    }
+}
+
+/// Starts the model download on a background thread; emits `model-progress {kind, bytes, total}`.
+pub fn start_download(app: AppHandle) {
+    std::thread::spawn(move || {
+        let shared = app.state::<SharedState>().inner().clone();
+        let (tx, rx) = std::sync::mpsc::channel::<(ModelKind, u64, u64)>();
+        let data_dir = shared.data_dir.clone();
+        let worker = std::thread::spawn(move || crate::models::download_models(data_dir, tx));
+        let mut last_emit = std::time::Instant::now() - std::time::Duration::from_secs(1);
+        let mut last_pct = (u64::MAX, u64::MAX);
+        for (kind, bytes, total) in rx {
+            let _ = app.emit("model-progress", json!({ "kind": kind, "bytes": bytes, "total": total }));
+            let status = ModelStatus::Downloading { bytes, total };
+            {
+                let mut models = shared.models.lock().unwrap();
+                match kind {
+                    ModelKind::Asr => models.0 = status,
+                    ModelKind::Llm => models.1 = status,
+                }
+            }
+            // The tray shows whole percents; rebuild it at most 4 times a second.
+            let pct = if total > 0 { bytes * 100 / total } else { 0 };
+            let key = (kind as u64, pct);
+            if key != last_pct && last_emit.elapsed().as_millis() >= 250 {
+                last_pct = key;
+                last_emit = std::time::Instant::now();
+                crate::tray::refresh(&app);
+            }
+        }
+        let result = worker.join().unwrap_or_else(|_| Err("download thread panicked".into()));
+        if let Err(e) = &result {
+            log::error!("model download: {e}");
+        }
+        *shared.models.lock().unwrap() = crate::models::model_status(&shared.data_dir);
+        // Have the engine pick up the new files.
+        let (reply, answer) = oneshot::channel();
+        shared.engine.send(EngineMsg::Reload { reply });
+        let _ = answer.recv();
+        emit_status(&app);
+    });
+}
+
+async fn engine_call<T>(shared: &SharedState, make: impl FnOnce(oneshot::Sender<Result<T, String>>) -> EngineMsg) -> Result<T, String> {
+    let (reply, answer) = oneshot::channel();
+    shared.engine.send(make(reply));
+    answer.await.map_err(|_| "engine stopped".to_string())?
+}
+
+#[tauri::command]
+pub fn get_status(app: AppHandle) -> Result<Status, String> {
+    Ok(status(&app))
+}
+
+#[tauri::command]
+pub fn get_settings(shared: State<'_, SharedState>) -> Result<Settings, String> {
+    Ok(shared.settings())
+}
+
+#[tauri::command]
+pub fn set_settings(app: AppHandle, settings: Settings) -> Result<Settings, String> {
+    apply_settings(&app, settings)
+}
+
+fn matches_filter(e: &HistoryEntry, filter: &str) -> bool {
+    match filter {
+        "" => true,
+        "today" => {
+            let today = crate::store::now_rfc3339();
+            e.ts.get(..10) == today.get(..10)
+        }
+        "fallback" | "raw" => e.fallback.is_some() || e.mode == "raw",
+        "taught" | "learn" => e.mode == "learn",
+        q => {
+            let q = q.to_lowercase();
+            e.text.to_lowercase().contains(&q) || e.raw.to_lowercase().contains(&q)
+        }
+    }
+}
+
+/// `filter`: "today", "fallback", "taught", or free text matched against heard/pasted text.
+#[tauri::command]
+pub fn list_history(shared: State<'_, SharedState>, limit: usize, offset: usize, filter: Option<String>) -> Result<Vec<HistoryEntry>, String> {
+    match filter.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        None => shared.store.list_history(limit, offset),
+        Some(f) => {
+            let all = shared.store.list_history(usize::MAX, 0)?;
+            Ok(all.into_iter().filter(|e| matches_filter(e, f)).skip(offset).take(limit).collect())
+        }
+    }
+}
+
+#[tauri::command]
+pub fn acknowledge(shared: State<'_, SharedState>, id: String) -> Result<(), String> {
+    shared.store.acknowledge(&id)
+}
+
+fn find_entry(shared: &SharedState, id: &str) -> Result<HistoryEntry, String> {
+    if let Some(e) = shared.last.lock().unwrap().clone().filter(|e| e.id == id) {
+        return Ok(e);
+    }
+    shared
+        .store
+        .list_history(usize::MAX, 0)?
+        .into_iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| format!("no history entry {id}"))
+}
+
+#[tauri::command]
+pub fn copy_text(shared: State<'_, SharedState>, id: String) -> Result<(), String> {
+    let e = find_entry(&shared, &id)?;
+    let text = if e.mode == "learn" { e.corrected.unwrap_or(e.text) } else { e.text };
+    crate::paste::paste_text(&text, false)
+}
+
+#[tauri::command]
+pub fn paste_again(shared: State<'_, SharedState>) -> Result<(), String> {
+    let last = shared.last.lock().unwrap().clone().ok_or("nothing dictated yet")?;
+    crate::paste::paste_text(&last.text, true)
+}
+
+#[tauri::command]
+pub async fn teach(app: AppHandle, pasted: String, corrected: String) -> Result<LearnResult, String> {
+    let shared = app.state::<SharedState>().inner().clone();
+    let result = engine_call(&shared, move |reply| EngineMsg::Learn { pasted, corrected, reply }).await?;
+    // The engine appends the learn line to history.jsonl; announce it to the Board.
+    if let Some(entry) = shared.store.list_history(1, 0)?.into_iter().next().filter(|e| e.mode == "learn") {
+        let _ = app.emit("history-added", json!({ "entry": entry }));
+    }
+    let _ = app.emit("learned", json!({ "result": result }));
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn reload_rules(shared: State<'_, SharedState>) -> Result<(), String> {
+    let shared = shared.inner().clone();
+    engine_call(&shared, |reply| EngineMsg::Reload { reply }).await
+}
+
+#[tauri::command]
+pub fn get_dictionary(shared: State<'_, SharedState>) -> Result<Vec<String>, String> {
+    shared.store.get_dictionary()
+}
+
+#[tauri::command]
+pub async fn set_dictionary(shared: State<'_, SharedState>, terms: Vec<String>) -> Result<(), String> {
+    let shared = shared.inner().clone();
+    shared.store.set_dictionary(&terms)?;
+    engine_call(&shared, |reply| EngineMsg::Reload { reply }).await
+}
+
+#[tauri::command]
+pub fn get_corrections(shared: State<'_, SharedState>) -> Result<Vec<[String; 2]>, String> {
+    Ok(shared.store.get_corrections()?.into_iter().map(|(a, b)| [a, b]).collect())
+}
+
+#[tauri::command]
+pub async fn set_corrections(shared: State<'_, SharedState>, pairs: Vec<[String; 2]>) -> Result<(), String> {
+    let shared = shared.inner().clone();
+    let pairs: Vec<(String, String)> = pairs.into_iter().map(|[a, b]| (a, b)).collect();
+    shared.store.set_corrections(&pairs)?;
+    engine_call(&shared, |reply| EngineMsg::Reload { reply }).await
+}
+
+#[tauri::command]
+pub fn get_prompt(shared: State<'_, SharedState>) -> Result<String, String> {
+    shared.store.get_prompt()
+}
+
+#[tauri::command]
+pub async fn set_prompt(shared: State<'_, SharedState>, markdown: String) -> Result<(), String> {
+    let shared = shared.inner().clone();
+    shared.store.set_prompt(&markdown)?;
+    engine_call(&shared, |reply| EngineMsg::Reload { reply }).await
+}
+
+#[tauri::command]
+pub async fn run_eval(app: AppHandle) -> Result<Vec<EvalCase>, String> {
+    let shared = app.state::<SharedState>().inner().clone();
+    let (progress, cases) = std::sync::mpsc::channel::<EvalCase>();
+    let emitter = app.clone();
+    std::thread::spawn(move || {
+        for case in cases {
+            let _ = emitter.emit("eval-progress", json!({ "case": case }));
+        }
+    });
+    engine_call(&shared, move |reply| EngineMsg::Eval { reply, progress }).await
+}
+
+#[tauri::command]
+pub fn download_models(app: AppHandle) -> Result<(), String> {
+    start_download(app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn check_permissions(app: AppHandle) -> Result<Permissions, String> {
+    let p = crate::permissions::check();
+    crate::tray::refresh(&app);
+    Ok(p)
+}
+
+#[tauri::command]
+pub fn open_permission_settings(which: String) -> Result<(), String> {
+    // Ask the OS first (that is what makes the app appear in the privacy pane), then open the pane.
+    match which.as_str() {
+        "accessibility" => crate::permissions::request_accessibility_prompt(),
+        "input_monitoring" => crate::permissions::request_input_monitoring(),
+        "microphone" => {
+            crate::permissions::request_microphone();
+            // The system prompt is the whole interaction the first time; only open the pane when
+            // the user was already asked and said no.
+            if crate::permissions::check().microphone != crate::permissions::PermState::Denied {
+                return Ok(());
+            }
+        }
+        _ => {}
+    }
+    crate::permissions::open_settings(&which);
+    Ok(())
+}
+
+/// Waits for the next bare key, makes it the hotkey, saves, and returns it.
+#[tauri::command]
+pub async fn capture_hotkey(app: AppHandle) -> Result<Hotkey, String> {
+    let shared = app.state::<SharedState>().inner().clone();
+    let (tx, rx) = std::sync::mpsc::channel::<Hotkey>();
+    {
+        let guard = shared.hotkey.lock().unwrap();
+        guard.as_ref().ok_or("hotkey listener not running")?.capture_next(tx);
+    }
+    let hotkey = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(30)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|_| "no key pressed".to_string())?;
+    let mut s = shared.settings();
+    s.hotkey = hotkey.clone();
+    apply_settings(&app, s)?;
+    Ok(hotkey)
+}
+
+#[tauri::command]
+pub async fn test_recording(shared: State<'_, SharedState>) -> Result<Outcome, String> {
+    let (reply, answer) = oneshot::channel();
+    shared.tx.send(Msg::TestRecording(reply)).map_err(|_| "state loop stopped".to_string())?;
+    answer.await.map_err(|_| "state loop stopped".to_string())?
+}
+
+#[tauri::command]
+pub fn set_paused(shared: State<'_, SharedState>, paused: bool) -> Result<(), String> {
+    shared.tx.send(Msg::SetPaused(paused)).map_err(|_| "state loop stopped".to_string())
+}
+
+#[tauri::command]
+pub fn open_main(app: AppHandle, route: String) -> Result<(), String> {
+    show_main(&app, &route);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn quit(app: AppHandle) -> Result<(), String> {
+    app.exit(0);
+    Ok(())
+}

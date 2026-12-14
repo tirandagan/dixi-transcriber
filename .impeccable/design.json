@@ -1,0 +1,215 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-14T11:01:34Z",
+  "title": "Design System: Dixi",
+  "seededFrom": {
+    "world": "vernacular-ephemera-boarding-pass-and-gate-board",
+    "seed": "545700427d78a378",
+    "contract": ".impeccable/surfaces/app-src-routes-page-svelte.md"
+  },
+  "extensions": {
+    "colorMeta": {
+      "board": { "role": "neutral", "displayName": "Board Navy", "canonical": "oklch(16.8% 0.030 271)", "tonalRamp": ["oklch(15.0% 0.007 271)", "oklch(27.0% 0.012 271)", "oklch(39.0% 0.018 271)", "oklch(51.0% 0.023 271)", "oklch(63.0% 0.026 271)", "oklch(75.0% 0.020 271)", "oklch(86.0% 0.015 271)", "oklch(95.0% 0.011 271)"] },
+      "panel": { "role": "neutral", "displayName": "Panel Slate", "canonical": "oklch(21.6% 0.048 270)", "tonalRamp": ["oklch(15.0% 0.011 270)", "oklch(27.0% 0.020 270)", "oklch(39.0% 0.028 270)", "oklch(51.0% 0.037 270)", "oklch(63.0% 0.041 270)", "oklch(75.0% 0.033 270)", "oklch(86.0% 0.025 270)", "oklch(95.0% 0.018 270)"] },
+      "panel-2": { "role": "neutral", "displayName": "Panel Lift", "canonical": "oklch(25.5% 0.065 270)", "tonalRamp": ["oklch(15.0% 0.015 270)", "oklch(27.0% 0.026 270)", "oklch(39.0% 0.038 270)", "oklch(51.0% 0.050 270)", "oklch(63.0% 0.056 270)", "oklch(75.0% 0.044 270)", "oklch(86.0% 0.033 270)", "oklch(95.0% 0.024 270)"] },
+      "line": { "role": "neutral", "displayName": "Hairline", "canonical": "rgba(226, 232, 240, 0.1)", "note": "10% Signal White; translucent, no ramp." },
+      "line-strong": { "role": "neutral", "displayName": "Hairline Strong", "canonical": "rgba(226, 232, 240, 0.2)", "note": "20% Signal White; translucent, no ramp." },
+      "hot": { "role": "primary", "displayName": "Gate Orange", "canonical": "oklch(75.8% 0.159 56)", "tonalRamp": ["oklch(15.0% 0.036 56)", "oklch(27.0% 0.064 56)", "oklch(39.0% 0.093 56)", "oklch(51.0% 0.122 56)", "oklch(63.0% 0.136 56)", "oklch(75.0% 0.107 56)", "oklch(86.0% 0.081 56)", "oklch(95.0% 0.060 56)"] },
+      "hot-hover": { "role": "primary", "displayName": "Orange Lift", "canonical": "oklch(80.0% 0.130 57)", "tonalRamp": ["oklch(15.0% 0.029 57)", "oklch(27.0% 0.053 57)", "oklch(39.0% 0.076 57)", "oklch(51.0% 0.100 57)", "oklch(63.0% 0.111 57)", "oklch(75.0% 0.088 57)", "oklch(86.0% 0.066 57)", "oklch(95.0% 0.049 57)"] },
+      "hot-ink": { "role": "primary", "displayName": "Orange Ink", "canonical": "oklch(18.9% 0.026 77)", "tonalRamp": ["oklch(15.0% 0.006 77)", "oklch(27.0% 0.011 77)", "oklch(39.0% 0.015 77)", "oklch(51.0% 0.020 77)", "oklch(63.0% 0.022 77)", "oklch(75.0% 0.018 77)", "oklch(86.0% 0.013 77)", "oklch(95.0% 0.010 77)"] },
+      "hot-wash": { "role": "primary", "displayName": "Orange Wash", "canonical": "rgba(251, 146, 60, 0.14)", "note": "14% Gate Orange over panel; translucent, no ramp." },
+      "hot-wash-2": { "role": "primary", "displayName": "Orange Wash Light", "canonical": "rgba(251, 146, 60, 0.08)", "note": "8% Gate Orange over panel; translucent, no ramp." },
+      "ok": { "role": "secondary", "displayName": "Local Teal", "canonical": "oklch(78.5% 0.133 182)", "tonalRamp": ["oklch(15.0% 0.030 182)", "oklch(27.0% 0.054 182)", "oklch(39.0% 0.078 182)", "oklch(51.0% 0.101 182)", "oklch(63.0% 0.113 182)", "oklch(75.0% 0.089 182)", "oklch(86.0% 0.068 182)", "oklch(95.0% 0.050 182)"] },
+      "ok-wash": { "role": "secondary", "displayName": "Teal Wash", "canonical": "rgba(45, 212, 191, 0.1)", "note": "10% Local Teal; the on-switch track only." },
+      "rec": { "role": "tertiary", "displayName": "Recording Red", "canonical": "oklch(71.1% 0.166 22)", "tonalRamp": ["oklch(15.0% 0.037 22)", "oklch(27.0% 0.067 22)", "oklch(39.0% 0.097 22)", "oklch(51.0% 0.127 22)", "oklch(63.0% 0.142 22)", "oklch(75.0% 0.112 22)", "oklch(86.0% 0.085 22)", "oklch(95.0% 0.062 22)"] },
+      "text": { "role": "neutral", "displayName": "Signal White", "canonical": "oklch(92.9% 0.013 256)", "tonalRamp": ["oklch(15.0% 0.003 256)", "oklch(27.0% 0.006 256)", "oklch(39.0% 0.008 256)", "oklch(51.0% 0.011 256)", "oklch(63.0% 0.012 256)", "oklch(75.0% 0.009 256)", "oklch(86.0% 0.007 256)", "oklch(95.0% 0.005 256)"] },
+      "muted": { "role": "neutral", "displayName": "Grid Grey", "canonical": "oklch(67.2% 0.038 266)", "tonalRamp": ["oklch(15.0% 0.008 266)", "oklch(27.0% 0.015 266)", "oklch(39.0% 0.022 266)", "oklch(51.0% 0.029 266)", "oklch(63.0% 0.032 266)", "oklch(75.0% 0.025 266)", "oklch(86.0% 0.019 266)", "oklch(95.0% 0.014 266)"] }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Onboarding step headlines, the Words counts, the Rules score; balanced wrapping." },
+      "display-gate": { "displayName": "Display Gate", "purpose": "The hotkey as a gate code in Settings (104px). Onboarding's hotkey step sets the same device at 120px on its wider stage." },
+      "display-time": { "displayName": "Display Time", "purpose": "The selected dictation's time at the head of its pass." },
+      "headline": { "displayName": "Headline", "purpose": "Page titles on Words and Rules, the empty board's one line. The dixi wordmark is the same face at 19px." },
+      "title": { "displayName": "Title", "purpose": "Panel headings (Hotkey, Dictation, Models)." },
+      "body": { "displayName": "Body", "purpose": "Sentences, HEARD and PASTED text, the pass. Inter with cv11 and ss01." },
+      "body-small": { "displayName": "Body Small", "purpose": "Explanations under a setting, notes, errors, board timings; 600 for button text, 500 for chips and tabs. Caps at 56 to 64ch." },
+      "label": { "displayName": "Label", "purpose": "Column headers, segment headings, definition terms, the status chip, the board footer. Uppercase." },
+      "label-dense": { "displayName": "Label Dense", "purpose": "Pass field labels, column heads inside a pass, the onboarding rail's local line, the version line. Uppercase." },
+      "stamp": { "displayName": "Stamp", "purpose": "A state word: CORRECTED, PASTED, RAW, EMPTY, LEARNED, TAUGHT, GRANTED, DENIED, LOADED, NOW, DONE. Uppercase." },
+      "figure": { "displayName": "Figure", "purpose": "Times, seconds, sizes, sequence numbers; tabular, right-aligned in columns." },
+      "code": { "displayName": "Code", "purpose": "The rules editor; dictionary and correction cells are the same face at weight 500 and line-height 1." }
+    },
+    "shadows": [
+      { "name": "segment-lift", "value": "0 1px 2px rgba(0, 0, 0, 0.4)", "purpose": "The checked key of a segmented control only; reads as a key proud of its track." },
+      { "name": "field-focus-glow", "value": "0 0 0 3px rgba(251, 146, 60, 0.2)", "purpose": "Fields and the search box on focus, together with an orange border." },
+      { "name": "tab-underline", "value": "inset 0 -2px 0 var(--hot)", "purpose": "The active page tab's 2px orange rule, drawn inset so the bar's hairline stays flush." },
+      { "name": "editor-focus-ring", "value": "inset 0 0 0 2px rgba(251, 146, 60, 0.5)", "purpose": "The borderless rules editor on focus." },
+      { "name": "primary-disabled-ring", "value": "inset 0 0 0 1px var(--line-strong)", "purpose": "A disabled primary button drops its fill and shows this ring." }
+    ],
+    "motion": [
+      { "name": "ease", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "The one easing for every transition and row movement (ease-out)." },
+      { "name": "move", "value": "240ms", "purpose": "Row reorder, arrival and relight; switch travel; onboarding step highlight. 0ms under prefers-reduced-motion." },
+      { "name": "state", "value": "160ms", "purpose": "Colour, border and background transitions on buttons, tabs, chips, fields." },
+      { "name": "meter", "value": "50ms linear", "purpose": "The pill's microphone level bar." },
+      { "name": "pulse", "value": "0.9s ease-in-out infinite alternate", "purpose": "The recording dot in the pill: a 5px red ring fading out. Reduced motion collapses it." },
+      { "name": "blink", "value": "1.2s infinite alternate to 45% opacity", "purpose": "The 'Press a key' prompt while capturing a hotkey." }
+    ],
+    "focus": { "outline": "2px solid var(--hot)", "outlineOffset": "2px", "radius": "4px", "note": "Global :focus-visible. Rows pull it 2px inside with no radius; tabs pull it 4px inside. Fields replace it with the focus border and glow." },
+    "selection": { "background": "rgba(251, 146, 60, 0.35)", "color": "#fff", "caret": "var(--hot)" },
+    "fonts": [
+      { "family": "Space Grotesk", "files": ["/fonts/space-grotesk-latin.woff2", "/fonts/space-grotesk-latin-ext.woff2"], "weights": "300 700", "display": "swap" },
+      { "family": "Inter", "files": ["/fonts/inter-latin.woff2", "/fonts/inter-latin-ext.woff2"], "weights": "100 900", "display": "swap" },
+      { "family": "JetBrains Mono", "files": ["/fonts/jetbrains-mono-latin.woff2", "/fonts/jetbrains-mono-latin-ext.woff2"], "weights": "100 800", "display": "swap" }
+    ],
+    "layout": {
+      "topBar": "56px",
+      "pageGutter": "32px",
+      "pagePadding": "24px top, 20 to 32px bottom",
+      "panelGap": "24px",
+      "boardColumns": "76px minmax(0,1fr) minmax(0,1fr) 84px 124px",
+      "boardHeader": "40px",
+      "passWidth": "380px",
+      "settingsGrid": "7fr 6fr",
+      "wordsGrid": "5fr 7fr",
+      "rulesGrid": "1fr 1fr",
+      "onboardingRail": "340px",
+      "onboardingStage": "64px 72px 32px, max 920px",
+      "pill": "280px x 44px",
+      "breakpoints": []
+    },
+    "brand": {
+      "wordmark": "dixi, lowercase, Space Grotesk 700, -0.02em; 19px in the top bar and onboarding rail",
+      "mark": "docs/brand/mark.svg: a boarding pass shaped like a speech bubble in Gate Orange, three cutouts forming a waveform, a separate Signal White stub",
+      "minimumSizes": "symbol 16px wide or larger; horizontal logo 80px or larger, below that the symbol alone",
+      "clearance": "one stub width (one fifth of the symbol width) around the artwork"
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one action on a view: Teach a correction, Learn this correction, Continue, Done.",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Teach a correction</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 16px; border: 0; border-radius: var(--radius-s, 8px); background: none; font: 600 13px/1 'Inter', system-ui, sans-serif; color: var(--text, #e2e8f0); white-space: nowrap; cursor: pointer; transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms cubic-bezier(0.16, 1, 0.3, 1), color 160ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-btn-primary { background: var(--hot, #fb923c); color: var(--hot-ink, #1a1206); } .ds-btn-primary:hover:not(:disabled) { background: #fda766; } .ds-btn-primary:disabled { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong, rgba(226,232,240,0.2)); color: var(--muted, #8b96ae); cursor: not-allowed; } .ds-btn:focus-visible { outline: 2px solid var(--hot, #fb923c); outline-offset: 2px; }"
+    },
+    {
+      "name": "Quiet Button",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "Every other action: Copy again, Change…, Cancel, Skip for now, Open settings.",
+      "html": "<button class=\"ds-btn ds-btn-quiet\">Copy again</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 16px; border: 0; border-radius: var(--radius-s, 8px); background: none; font: 600 13px/1 'Inter', system-ui, sans-serif; color: var(--text, #e2e8f0); white-space: nowrap; cursor: pointer; transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms cubic-bezier(0.16, 1, 0.3, 1), color 160ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-btn-quiet { border: 1px solid var(--line-strong, rgba(226,232,240,0.2)); } .ds-btn-quiet:hover:not(:disabled) { border-color: var(--muted, #8b96ae); background: rgba(226, 232, 240, 0.04); } .ds-btn-quiet:disabled { color: var(--muted, #8b96ae); border-color: var(--line, rgba(226,232,240,0.1)); cursor: not-allowed; } .ds-btn:focus-visible { outline: 2px solid var(--hot, #fb923c); outline-offset: 2px; }"
+    },
+    {
+      "name": "Field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Text input, select and textarea: board-dark inside a panel, hairline stroke, orange focus with a 3px glow.",
+      "html": "<input class=\"ds-field\" type=\"text\" placeholder=\"Search what was heard or pasted\" />",
+      "css": ".ds-field { height: 36px; padding: 0 12px; background: var(--board, #0a0e1c); border: 1px solid var(--line-strong, rgba(226,232,240,0.2)); border-radius: var(--radius-s, 8px); color: var(--text, #e2e8f0); font: 400 14px/1.5 'Inter', system-ui, sans-serif; transition: border-color 160ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-field::placeholder { color: var(--muted, #8b96ae); } .ds-field:hover { border-color: rgba(226, 232, 240, 0.3); } .ds-field:focus-visible { outline: none; border-color: var(--hot, #fb923c); box-shadow: 0 0 0 3px rgba(251, 146, 60, 0.2); }"
+    },
+    {
+      "name": "Filter Chip",
+      "kind": "chip",
+      "refersTo": "chip-filter",
+      "description": "A toggle filter on the Board with its count; pressed turns the border orange over a light orange wash.",
+      "html": "<span style=\"display:inline-flex;gap:8px\"><button class=\"ds-chip\" aria-pressed=\"false\">Today <span class=\"ds-chip-num\">8</span></button><button class=\"ds-chip\" aria-pressed=\"true\">Taught <span class=\"ds-chip-num\">5</span></button></span>",
+      "css": ".ds-chip { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; background: none; border: 1px solid var(--line-strong, rgba(226,232,240,0.2)); border-radius: 999px; font: 500 13px/1 'Inter', system-ui, sans-serif; color: var(--muted, #8b96ae); cursor: pointer; transition: color 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-chip-num { font: 500 11px/1 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--muted, #8b96ae); } .ds-chip:hover { color: var(--text, #e2e8f0); border-color: var(--muted, #8b96ae); } .ds-chip[aria-pressed=\"true\"] { color: var(--text, #e2e8f0); border-color: var(--hot, #fb923c); background: var(--hot-wash-2, rgba(251,146,60,0.08)); } .ds-chip[aria-pressed=\"true\"] .ds-chip-num { color: var(--hot, #fb923c); } .ds-chip:focus-visible { outline: 2px solid var(--hot, #fb923c); outline-offset: 2px; }"
+    },
+    {
+      "name": "Top Bar",
+      "kind": "nav",
+      "refersTo": "nav-tab",
+      "description": "Wordmark, four page tabs with a 2px orange underline on the current one, and the mono status chip at the right.",
+      "html": "<header class=\"ds-top\"><a class=\"ds-brand\" href=\"#\">dixi</a><nav class=\"ds-tabs\"><a href=\"#\" aria-current=\"page\">Board</a><a href=\"#\">Words</a><a href=\"#\">Rules</a><a href=\"#\">Settings</a></nav><p class=\"ds-status\"><span class=\"ds-dot\"></span>LOCAL · READY · HOLD FN</p></header>",
+      "css": ".ds-top { display: flex; align-items: center; gap: 28px; height: 56px; padding: 0 32px; background: var(--board, #0a0e1c); border-bottom: 1px solid var(--line, rgba(226,232,240,0.1)); color: var(--text, #e2e8f0); } .ds-brand { font: 700 19px/1 'Space Grotesk', system-ui, sans-serif; letter-spacing: -0.02em; color: var(--text, #e2e8f0); text-decoration: none; margin-right: 8px; } .ds-tabs { display: flex; gap: 4px; height: 100%; } .ds-tabs a { display: flex; align-items: center; padding: 0 12px; color: var(--muted, #8b96ae); font: 500 14px/1.5 'Inter', system-ui, sans-serif; text-decoration: none; box-shadow: inset 0 -2px 0 transparent; transition: color 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-tabs a:hover { color: var(--text, #e2e8f0); } .ds-tabs a[aria-current=\"page\"] { color: var(--text, #e2e8f0); box-shadow: inset 0 -2px 0 var(--hot, #fb923c); } .ds-tabs a:focus-visible { outline: 2px solid var(--hot, #fb923c); outline-offset: -4px; } .ds-status { margin: 0 0 0 auto; display: flex; align-items: center; gap: 10px; font: 500 11px/1 'JetBrains Mono', ui-monospace, monospace; letter-spacing: 0.12em; color: var(--ok, #2dd4bf); font-variant-numeric: tabular-nums; } .ds-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok, #2dd4bf); }"
+    },
+    {
+      "name": "Segmented Control",
+      "kind": "custom",
+      "refersTo": "field",
+      "description": "A radio group drawn as keys in a board-dark track; the checked key lifts to panel-2 with a 1px shadow.",
+      "html": "<div class=\"ds-seg\" role=\"radiogroup\" aria-label=\"Mode\"><button role=\"radio\" aria-checked=\"true\">Hold to talk</button><button role=\"radio\" aria-checked=\"false\">Tap to toggle</button></div>",
+      "css": ".ds-seg { display: inline-flex; padding: 3px; border: 1px solid var(--line-strong, rgba(226,232,240,0.2)); border-radius: var(--radius-s, 8px); background: var(--board, #0a0e1c); } .ds-seg button { height: 28px; padding: 0 14px; border: 0; border-radius: 5px; background: none; font: 500 13px/1 'Inter', system-ui, sans-serif; color: var(--muted, #8b96ae); cursor: pointer; transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1), color 160ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-seg button:hover { color: var(--text, #e2e8f0); } .ds-seg button[aria-checked=\"true\"] { background: var(--panel-2, #172042); color: var(--text, #e2e8f0); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4); } .ds-seg button:focus-visible { outline: 2px solid var(--hot, #fb923c); outline-offset: 2px; }"
+    },
+    {
+      "name": "Switch",
+      "kind": "custom",
+      "refersTo": "switch-on",
+      "description": "A 40 by 22px round track; on, it washes teal, the knob slides 18px and a mono ON label goes teal.",
+      "html": "<button class=\"ds-switch\" role=\"switch\" aria-checked=\"true\" aria-label=\"Sound cues\"><span class=\"ds-knob\"></span><span class=\"ds-switch-txt\">On</span></button>",
+      "css": ".ds-switch { position: relative; display: inline-flex; align-items: center; gap: 10px; height: 28px; border: 0; background: none; padding: 0; cursor: pointer; } .ds-switch::before { content: ''; width: 40px; height: 22px; border-radius: 999px; background: var(--board, #0a0e1c); border: 1px solid var(--line-strong, rgba(226,232,240,0.2)); transition: background-color 240ms cubic-bezier(0.16, 1, 0.3, 1), border-color 240ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-knob { position: absolute; left: 4px; top: 50%; width: 16px; height: 16px; margin-top: -8px; border-radius: 50%; background: var(--muted, #8b96ae); transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1), background-color 240ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-switch-txt { width: 3ch; font: 500 11px/1 'JetBrains Mono', ui-monospace, monospace; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted, #8b96ae); } .ds-switch[aria-checked=\"true\"]::before { background: var(--ok-wash, rgba(45,212,191,0.1)); border-color: var(--ok, #2dd4bf); } .ds-switch[aria-checked=\"true\"] .ds-knob { transform: translateX(18px); background: var(--ok, #2dd4bf); } .ds-switch[aria-checked=\"true\"] .ds-switch-txt { color: var(--ok, #2dd4bf); } .ds-switch:focus-visible { outline: 2px solid var(--hot, #fb923c); outline-offset: 2px; border-radius: 4px; }"
+    },
+    {
+      "name": "Board Row",
+      "kind": "custom",
+      "refersTo": "board-row",
+      "description": "A 44px hairline-divided row: mono time, HEARD, PASTED, took, and a STATE stamp that inverts to solid orange while the row is unacknowledged.",
+      "html": "<ol class=\"ds-rows\"><li><button class=\"ds-row ds-hot ds-lit\"><span class=\"ds-t\">03:44</span><span class=\"ds-h\">Please give credit to Tiran Dagon.</span><span class=\"ds-p\">Please give credit to Tiran Dagan.</span><span class=\"ds-k\">0.50 s</span><span class=\"ds-s\"><span class=\"ds-stamp\">CORRECTED</span></span></button></li><li><button class=\"ds-row ds-ok ds-sel\" aria-current=\"true\"><span class=\"ds-t\">00:53</span><span class=\"ds-h\">the deadline is january fifteenth</span><span class=\"ds-p\">The deadline is January 15.</span><span class=\"ds-k\">0.23 s</span><span class=\"ds-s\"><span class=\"ds-stamp\">PASTED</span></span></button></li><li><button class=\"ds-row ds-muted\"><span class=\"ds-t\">23:43</span><span class=\"ds-h\">Open the pull request</span><span class=\"ds-p\">Open the pull request</span><span class=\"ds-k\">0.04 s</span><span class=\"ds-s\"><span class=\"ds-stamp\">RAW</span></span></button></li></ol>",
+      "css": ".ds-rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line, rgba(226,232,240,0.1)); border-radius: 12px; overflow: hidden; background: var(--board, #0a0e1c); font: 400 14px/1.5 'Inter', system-ui, sans-serif; color: var(--text, #e2e8f0); } .ds-rows li { border-bottom: 1px solid var(--line, rgba(226,232,240,0.1)); } .ds-rows li:last-child { border-bottom: 0; } .ds-row { width: 100%; height: 43px; display: grid; grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1fr) 84px 124px; align-items: center; border: 0; padding: 0; background: transparent; text-align: left; color: inherit; font: inherit; cursor: pointer; transition: background-color 240ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-row > span { display: block; padding: 0 16px; line-height: 43px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .ds-row > span + span { border-left: 1px solid var(--line, rgba(226,232,240,0.1)); } .ds-row:hover { background: rgba(226, 232, 240, 0.035); } .ds-row:focus-visible { outline: 2px solid var(--hot, #fb923c); outline-offset: -2px; } .ds-t, .ds-k { font: 500 13px/43px 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--muted, #8b96ae); } .ds-k { text-align: right; } .ds-h { color: var(--muted, #8b96ae); } .ds-s { font: 600 11px/43px 'JetBrains Mono', ui-monospace, monospace; letter-spacing: 0.1em; color: var(--ok, #2dd4bf); } .ds-row.ds-muted .ds-s { color: var(--muted, #8b96ae); } .ds-row.ds-hot .ds-s { color: var(--hot, #fb923c); } .ds-stamp { display: inline-block; padding: 5px 7px; margin-left: -7px; border-radius: 3px; line-height: 1; letter-spacing: 0.08em; } .ds-row.ds-lit .ds-stamp { background: var(--hot, #fb923c); color: var(--hot-ink, #1a1206); } .ds-row.ds-lit .ds-t { color: var(--hot, #fb923c); } .ds-row.ds-sel { background: var(--panel-2, #172042); } .ds-row.ds-sel:not(.ds-lit) .ds-t { color: var(--text, #e2e8f0); }"
+    },
+    {
+      "name": "Pass Segment",
+      "kind": "card",
+      "refersTo": "pass-segment",
+      "description": "Segments of the selected dictation's pass: a mono caps heading over body text, perforated by dashed hairlines; CHANGED is washed orange with the replacement in orange.",
+      "html": "<aside class=\"ds-pass\"><section class=\"ds-seg-p\"><h3 class=\"ds-label\">Heard</h3><p class=\"ds-text ds-muted\">Please give credit to Tiran Dagon.</p></section><section class=\"ds-seg-p ds-hot\"><h3 class=\"ds-label\">Changed</h3><ul class=\"ds-changes\"><li><span class=\"ds-from\">Dagon</span><span class=\"ds-arrow\">→</span><b>Dagan</b><span class=\"ds-src\">from your corrections</span></li></ul></section><section class=\"ds-seg-p\"><h3 class=\"ds-label\">Pasted</h3><p class=\"ds-text\">Please give credit to Tiran Dagan.</p></section></aside>",
+      "css": ".ds-pass { width: 380px; max-width: 100%; background: var(--panel, #111830); border: 1px solid var(--line, rgba(226,232,240,0.1)); border-radius: 12px; overflow: hidden; font: 400 14px/1.5 'Inter', system-ui, sans-serif; color: var(--text, #e2e8f0); } .ds-seg-p { padding: 16px 20px; border-bottom: 1px dashed var(--line-strong, rgba(226,232,240,0.2)); } .ds-seg-p:last-child { border-bottom: 0; } .ds-label { margin: 0 0 8px; font: 500 11px/1 'JetBrains Mono', ui-monospace, monospace; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted, #8b96ae); } .ds-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; } .ds-muted { color: var(--muted, #8b96ae); } .ds-seg-p.ds-hot { background: var(--hot-wash-2, rgba(251,146,60,0.08)); } .ds-seg-p.ds-hot .ds-label { color: var(--hot, #fb923c); } .ds-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; } .ds-changes li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; } .ds-from { color: var(--muted, #8b96ae); text-decoration: line-through; text-decoration-color: rgba(139, 150, 174, 0.6); } .ds-arrow { color: var(--muted, #8b96ae); } .ds-changes b { font-weight: 600; } .ds-seg-p.ds-hot b { color: var(--hot, #fb923c); } .ds-src { flex-basis: 100%; font: 500 11px/1.4 'JetBrains Mono', ui-monospace, monospace; letter-spacing: 0.06em; color: var(--muted, #8b96ae); }"
+    },
+    {
+      "name": "Gate Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "A settings panel with the hotkey as a 104px gate code, divided from its description by a dashed rule.",
+      "html": "<section class=\"ds-panel ds-gate\"><div class=\"ds-code\"><p class=\"ds-big\">FN</p></div><div><h2 class=\"ds-title\">Hotkey</h2><p class=\"ds-what\">Hold fn, speak, release. Escape cancels.</p></div></section>",
+      "css": ".ds-panel { background: var(--panel, #111830); border: 1px solid var(--line, rgba(226,232,240,0.1)); border-radius: 12px; padding: 20px 24px; font: 400 14px/1.5 'Inter', system-ui, sans-serif; color: var(--text, #e2e8f0); } .ds-gate { display: grid; grid-template-columns: minmax(180px, auto) 1fr; gap: 28px; align-items: center; padding: 24px 28px; } .ds-code { min-height: 120px; display: grid; align-items: center; padding-right: 28px; border-right: 1px dashed var(--line-strong, rgba(226,232,240,0.2)); } .ds-big { margin: 0; font: 700 104px/0.9 'Space Grotesk', system-ui, sans-serif; letter-spacing: -0.03em; text-transform: uppercase; font-variant-numeric: tabular-nums; } .ds-title { margin: 0; font: 600 16px/1.3 'Inter', system-ui, sans-serif; } .ds-what { margin: 6px 0 0; color: var(--muted, #8b96ae); }"
+    },
+    {
+      "name": "Pill",
+      "kind": "custom",
+      "refersTo": "pill",
+      "description": "The floating state strip while recording: red dot, Listening…, a 2px level meter and a mono release hint.",
+      "html": "<div class=\"ds-pill ds-rec\" role=\"status\"><span class=\"ds-pill-dot\"></span><span class=\"ds-pill-body\"><span class=\"ds-pill-line\">Listening…</span><span class=\"ds-meter\"><span style=\"transform: scaleX(0.42)\"></span></span></span><span class=\"ds-tag\">RELEASE FN</span></div>",
+      "css": ".ds-pill { width: 280px; height: 44px; display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 0 16px; background: var(--panel, #111830); border: 1px solid var(--line-strong, rgba(226,232,240,0.2)); border-radius: 12px; font: 500 13px/1 'Inter', system-ui, sans-serif; color: var(--text, #e2e8f0); user-select: none; } .ds-pill.ds-rec { border-color: rgba(248, 113, 113, 0.45); } .ds-pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--rec, #f87171); animation: ds-pulse 0.9s ease-in-out infinite alternate; } @keyframes ds-pulse { from { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.6); } to { box-shadow: 0 0 0 5px rgba(248, 113, 113, 0); opacity: 0.6; } } .ds-pill-body { min-width: 0; display: grid; gap: 5px; } .ds-pill-line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .ds-meter { width: 100%; height: 2px; border-radius: 2px; background: rgba(226, 232, 240, 0.1); overflow: hidden; } .ds-meter span { display: block; height: 100%; background: var(--rec, #f87171); transform-origin: left; transition: transform 50ms linear; } .ds-tag { font: 600 10px/1 'JetBrains Mono', ui-monospace, monospace; letter-spacing: 0.12em; color: var(--muted, #8b96ae); } @media (prefers-reduced-motion: reduce) { .ds-pill-dot { animation: none; } }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Gate Board",
+    "overview": "Dixi's windows are a departures board for dictations. Every dictation is a row that keeps its place and its identity; the board is navy, ruled with hairlines, labelled in uppercase mono, and lit in exactly one place: the row that changed since the user last looked. The user is mid-task in another application and comes here for seconds, so the system is built to be read at a glance from across the room: two type sizes per screen, ranked by weight and case, and colour reserved for state. Orange is the light that holds on a changed row and the fill of the one primary action; teal confirms that something is local, granted, loaded or pasted; red appears only while the microphone is open.\n\nThe world is dark only. Surfaces are the navy board (`board`) with slate panels (`panel`) sitting on it, and a slightly brighter slate (`panel-2`) for the one selected thing. Structure is drawn, not filled: 10% and 20% white hairlines separate columns, rows and segments; dashed hairlines mark the perforations of a single dictation's pass. There are no drop shadows, no gradients, no illustration. The only ornament is the scan block under a pass's time: the microphone level strip when it was recorded, or a barcode keyed from the entry's id when it was not. The brand mark (a boarding pass shaped like a speech bubble, its three cutouts forming a waveform) and the lowercase `dixi` wordmark in Space Grotesk belong to the same material.\n\nDensity is operational, not editorial: 44px rows, 32px gutters, 16 to 24px panel padding, and sentences that fit on one line. Motion is one-axis and short (240ms, ease-out): rows reorder and relight in place when a correction is learned; the orange hold fades only when the row is opened; reduced motion snaps.",
+    "keyCharacteristics": [
+      "Navy board, slate panels, hairline rules; depth by tone, never by shadow.",
+      "One orange light per screen: the unacknowledged row's inverted stamp, or the primary action.",
+      "Teal confirms, red records, grey waits; no other hues.",
+      "Three faces with fixed jobs: Space Grotesk for the one big number or headline, Inter for sentences, JetBrains Mono for labels, states and every figure.",
+      "Rows at 44px on solid hairlines; segments of a pass on dashed hairlines.",
+      "Rows move on one axis in 240ms and hold their light until looked at."
+    ],
+    "rules": [
+      { "name": "The One Light Rule", "body": "Orange marks what changed and the one thing to do about it. If two unrelated elements on a screen are orange, one of them is wrong.", "section": "colors" },
+      { "name": "The Wash Rule", "body": "A state hue tints a surface only as a wash (8 to 14% alpha over the panel). Solid orange is reserved for the stamp and the primary button; solid teal and red are never fills.", "section": "colors" },
+      { "name": "The Hairline Rule", "body": "Structure is drawn with translucent white lines at 10% or 20%, never with filled bands or borders in a hue. A hue on a border means a state (focus, recording, pasted), not a container.", "section": "colors" },
+      { "name": "The Three Faces Rule", "body": "Space Grotesk for the one big thing on a screen, Inter for sentences, JetBrains Mono for labels, states and figures. A number set in Inter or a sentence set in mono is a defect.", "section": "typography" },
+      { "name": "The Tabular Rule", "body": "Every figure is JetBrains Mono with tabular numerals, right-aligned when it sits in a column. Times, durations and counts line up down the board.", "section": "typography" },
+      { "name": "The Two Sizes Rule", "body": "A screen ranks with two sizes and the rest is done with weight, case and colour: one display size, one body size, and mono caps labels. Headings between 16px and 28px exist, but no screen uses more than one of them beside the body.", "section": "typography" },
+      { "name": "The Flat Board Rule", "body": "Surfaces are flat at rest and flat on hover. Depth comes from `panel` over `board` and `panel-2` for selection; a shadow is never used to make a panel float.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do keep one orange light per screen: the lit stamp of a row not yet opened, or the primary action; never both for unrelated things.",
+      "Do set every figure in JetBrains Mono with tabular numerals, right-aligned in a column, and every label in mono 500 11px uppercase at 0.12em tracking.",
+      "Do draw structure with hairlines (`line` for lists and panels, `line-strong` for controls) and reserve dashed hairlines for the segments of one pass or one gate panel.",
+      "Do put Orange Ink (#1a1206) on orange fills and keep text on slate as Signal White or Grid Grey.",
+      "Do lay rows on the 44px grid and gutters at 32px; keep panel padding at 20 to 24px and control gaps at 8 to 14px.",
+      "Do move rows on one axis in 240ms ease-out, hold a row's light until it is opened, and snap under `prefers-reduced-motion`.",
+      "Do show state the instant it changes with a stamp word and a dot (LOADED, GRANTED, PASTED), never with a spinner alone."
+    ],
+    "donts": [
+      "Don't add drop shadows to panels, the pass, the pill or buttons; depth is `panel` over `board` and `panel-2` for selection.",
+      "Don't fill a surface with solid teal or red, or tint a surface with more than a 14% wash of any state hue.",
+      "Don't use a fourth face, a light theme, gradients, or illustration; the scan block under a pass's time is the only ornament.",
+      "Don't set a number in Inter, a sentence in mono, or a heading in a weight below 600.",
+      "Don't mark a state with colour alone; every state carries its word (the stamp) and every audio cue has its visual counterpart in the pill.",
+      "Don't round rows or make a panel's content scroll the window; lists scroll inside their panel and the window stays fixed."
+    ]
+  }
+}

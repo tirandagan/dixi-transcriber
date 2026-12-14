@@ -22,10 +22,10 @@ cat <<'EOF'
            /     |      |     \                  ______________|___________
           /______|      |______\                /__________________________\
 
-           v o i c e - d i c t a t e      talk to Claude Code, all on your Mac
+           D i x i                        talk to Claude Code, all on your machine
 
            Made by Tiran Dagan  <tiran@tirandagan.com>
-           Speech: Cohere Transcribe 2 Nano  |  Cleanup: Qwen3 4B on MLX  |  Keys: Hammerspoon
+           Speech: Cohere Transcribe 2 Nano  |  Cleanup: Qwen3 4B on llama.cpp
 
 EOF
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reload-rules"
+description = "Enables the reload_rules command without any pre-configured scope."
+commands.allow = ["reload_rules"]
+
+[[permission]]
+identifier = "deny-reload-rules"
+description = "Denies the reload_rules command without any pre-configured scope."
+commands.deny = ["reload_rules"]

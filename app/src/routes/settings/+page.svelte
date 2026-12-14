@@ -1,0 +1,303 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { api, keyLabel, LANGUAGES, type Settings, type Outcome } from "$lib/api";
+  import { live } from "$lib/app.svelte";
+  import { secs } from "$lib/board";
+  import Switch from "$lib/components/Switch.svelte";
+  import Segmented from "$lib/components/Segmented.svelte";
+  import Models from "$lib/components/Models.svelte";
+  import Perms from "$lib/components/Perms.svelte";
+
+  let s = $state<Settings | null>(null);
+  let capturing = $state(false);
+  let saved = $state("");
+  let testing = $state(false);
+  let outcome = $state<Outcome | null>(null);
+  let testError = $state("");
+
+  onMount(async () => {
+    s = await api.get_settings();
+  });
+
+  async function save(what: string) {
+    if (!s) return;
+    try {
+      s = await api.set_settings($state.snapshot(s));
+      saved = `${what} saved`;
+    } catch (e) {
+      saved = `Could not save ${what.toLowerCase()}: ${e}`;
+    }
+    setTimeout(() => saved.startsWith(what) && (saved = ""), 2400);
+  }
+
+  async function changeKey() {
+    if (!s) return;
+    capturing = true;
+    try {
+      s.hotkey = await api.capture_hotkey();
+      await save("Hotkey");
+    } finally {
+      capturing = false;
+    }
+  }
+
+  async function test() {
+    testing = true;
+    outcome = null;
+    testError = "";
+    try {
+      outcome = await api.test_recording();
+    } catch (e) {
+      testError = `The test failed: ${e}. Check the microphone permission below.`;
+    } finally {
+      testing = false;
+    }
+  }
+
+  const label = $derived(s ? keyLabel(s.hotkey.key) : "");
+</script>
+
+<div class="page">
+  {#if s}
+    <div class="grid">
+      <div class="col">
+        <section class="panel gate" aria-labelledby="hk-h">
+          <div class="code" aria-live="polite">
+            {#if capturing}
+              <p class="press">Press a key</p>
+            {:else}
+              <p class="display big">{label}</p>
+            {/if}
+          </div>
+          <div class="gate-side">
+            <h2 id="hk-h">Hotkey</h2>
+            <p class="what">
+              {s.mode === "Hold" ? `Hold ${label}, speak, release.` : `Tap ${label} to start, tap again to stop.`} Escape cancels.
+            </p>
+            <div class="gate-acts">
+              <button class="btn btn-quiet" onclick={changeKey} disabled={capturing}>{capturing ? "Listening for a key…" : "Change…"}</button>
+              <Segmented label="Mode" bind:value={s.mode} options={[["Hold", "Hold to talk"], ["Toggle", "Tap to toggle"]]} onchange={() => save("Mode")} />
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="dict-h">
+          <h2 id="dict-h">Dictation</h2>
+          <div class="rows">
+            <div class="row">
+              <div><p class="name">Clean up with AI</p><p class="why">Punctuation, lists, self-corrections and your spellings. Off pastes exactly what was heard.</p></div>
+              <Switch label="Clean up with AI" bind:checked={s.cleanup} onchange={() => save("Cleanup")} />
+            </div>
+            <div class="row">
+              <div><p class="name">Transcript style</p><p class="why">Clean drops fillers like “um”; Verbatim keeps every word.</p></div>
+              <Segmented label="Transcript style" bind:value={s.transcript_style} options={[["Clean", "Clean"], ["Verbatim", "Verbatim"]]} onchange={() => save("Style")} />
+            </div>
+            <div class="row">
+              <div><p class="name">Language</p><p class="why">The language you speak. Auto-detect works, a fixed choice is a little more accurate.</p></div>
+              <select class="field" bind:value={s.language} onchange={() => save("Language")} aria-label="Language">
+                {#each LANGUAGES as [code, name]}<option value={code}>{name}</option>{/each}
+              </select>
+            </div>
+            <div class="row">
+              <div><p class="name">After transcribing</p><p class="why">Either way the text stays on the clipboard.</p></div>
+              <Segmented
+                label="After transcribing"
+                value={s.paste ? "paste" : "clip"}
+                options={[["paste", "Paste it"], ["clip", "Clipboard only"]]}
+                onchange={(v) => { s!.paste = v === "paste"; save("Output"); }}
+              />
+            </div>
+            <div class="row">
+              <div><p class="name">Sound cues</p><p class="why">A short tone when recording starts and stops.</p></div>
+              <Switch label="Sound cues" bind:checked={s.cues} onchange={() => save("Cues")} />
+            </div>
+            <div class="row">
+              <div><p class="name">Floating pill</p><p class="why">A small strip at the bottom of the screen while it listens and transcribes.</p></div>
+              <Switch label="Floating pill" bind:checked={s.pill} onchange={() => save("Pill")} />
+            </div>
+            <div class="row">
+              <div><p class="name">Start at login</p><p class="why">Lives in the menu bar, ready when you are.</p></div>
+              <Switch label="Start at login" bind:checked={s.autostart} onchange={() => save("Start at login")} />
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="col">
+        <section class="panel" aria-labelledby="mic-h">
+          <div class="head-row">
+            <h2 id="mic-h">Test the microphone</h2>
+            <button class="btn btn-quiet" onclick={test} disabled={testing}>{testing ? "Recording 4 s… speak now" : "Test microphone"}</button>
+          </div>
+          <p class="why">Records four seconds, transcribes and cleans them, and shows the result here. Nothing is pasted.</p>
+          {#if outcome}
+            <dl class="outcome" aria-live="polite">
+              <div><dt class="label">Heard</dt><dd class="muted">{outcome.raw || "(silence)"}</dd></div>
+              <div><dt class="label">Would paste</dt><dd>{outcome.text || "(nothing)"}</dd></div>
+              <div class="t"><dt class="label">Took</dt><dd class="num">{secs(outcome.asr_ms)} hear · {secs(outcome.clean_ms)} clean{outcome.fallback ? ` · fell back: ${outcome.fallback}` : ""}</dd></div>
+            </dl>
+          {/if}
+          {#if testError}<p class="err" role="alert">{testError}</p>{/if}
+        </section>
+
+        <section class="panel" aria-labelledby="models-h">
+          <h2 id="models-h">Models</h2>
+          <Models />
+        </section>
+
+        <section class="panel" aria-labelledby="perm-h">
+          <h2 id="perm-h">Permissions</h2>
+          <Perms />
+        </section>
+
+        <p class="version label">Dixi <span class="num">{live.status?.version ?? ""}</span> · MIT · Tiran Dagan</p>
+      </div>
+    </div>
+  {/if}
+  <p class="saved label" role="status" aria-live="polite">{saved}</p>
+</div>
+
+<style>
+  .page {
+    height: 100%;
+    overflow-y: auto;
+    padding: 24px var(--gutter) 32px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
+    gap: 24px;
+    align-items: start;
+    max-width: 1440px;
+  }
+  .col {
+    display: grid;
+    gap: 24px;
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 20px 24px;
+  }
+  h2 {
+    font: 600 16px/1.3 var(--sans);
+  }
+  .gate {
+    display: grid;
+    grid-template-columns: minmax(180px, auto) 1fr;
+    gap: 28px;
+    align-items: center;
+    padding: 24px 28px;
+  }
+  .code {
+    min-height: 120px;
+    display: grid;
+    align-items: center;
+    padding-right: 28px;
+    border-right: 1px dashed var(--line-strong);
+  }
+  .big {
+    font-size: 104px;
+    line-height: 0.9;
+    letter-spacing: -0.03em;
+    text-transform: uppercase;
+  }
+  .press {
+    font: 600 22px/1.2 var(--display);
+    color: var(--hot);
+    animation: blink 1.2s var(--ease) infinite alternate;
+  }
+  @keyframes blink {
+    to {
+      opacity: 0.45;
+    }
+  }
+  .what {
+    margin-top: 6px;
+    color: var(--muted);
+  }
+  .gate-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 18px;
+  }
+  .rows {
+    margin-top: 6px;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 24px;
+    min-height: 64px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .row:last-child {
+    border-bottom: 0;
+  }
+  .name {
+    font-weight: 600;
+  }
+  .why {
+    color: var(--muted);
+    font-size: 13px;
+    max-width: 60ch;
+  }
+  .panel > .why {
+    margin-top: 6px;
+  }
+  select.field {
+    min-width: 180px;
+    appearance: none;
+    padding-right: 32px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%238B96AE' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+  }
+  .head-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .outcome {
+    margin-top: 16px;
+    border-top: 1px dashed var(--line-strong);
+  }
+  .outcome div {
+    padding: 12px 0;
+    border-bottom: 1px dashed var(--line-strong);
+  }
+  .outcome div:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+  .outcome dt {
+    margin-bottom: 6px;
+  }
+  .outcome .muted {
+    color: var(--muted);
+  }
+  .outcome .t dd {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .err {
+    margin-top: 10px;
+    color: var(--hot);
+    font-size: 13px;
+  }
+  .version {
+    font-size: 10px;
+    padding: 0 4px;
+  }
+  .saved {
+    position: fixed;
+    right: var(--gutter);
+    bottom: 16px;
+    color: var(--ok);
+  }
+</style>

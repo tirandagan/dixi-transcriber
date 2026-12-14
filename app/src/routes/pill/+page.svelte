@@ -1,0 +1,121 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { api, keyLabel, type Status } from "$lib/api";
+
+  let phase = $state("Idle");
+  let text = $state("");
+  let level = $state(0);
+  let status = $state<Status | null>(null);
+
+  onMount(() => {
+    document.documentElement.classList.add("pill");
+    const subs = [
+      api.onDictationState((e) => {
+        phase = e.state;
+        if (e.state === "Pasted") text = e.text ?? "";
+        if (e.state !== "Recording") level = 0;
+      }),
+      api.onAudioLevel((rms) => (level = rms)),
+      api.onStatusChanged((v) => (status = v)),
+    ];
+    api.get_status().then((v) => (status = v));
+    return () => subs.forEach((p) => p.then((un) => un()));
+  });
+
+  const tone = $derived(phase === "Recording" ? "rec" : phase === "Transcribing" ? "hot" : phase === "Pasted" ? "ok" : "off");
+  const key = $derived(status ? keyLabel(status.hotkey.key).toUpperCase() : "FN");
+  const hint = $derived(status?.mode === "Toggle" ? `TAP ${key} TO STOP` : `RELEASE ${key}`);
+  const line = $derived(
+    phase === "Recording" ? "Listening…" : phase === "Transcribing" ? "Transcribing…" : phase === "Pasted" ? text || "Pasted" : phase === "Paused" ? "Paused" : "Ready",
+  );
+</script>
+
+<div class="pill {tone}" role="status" aria-live="polite">
+  <span class="dot {tone}" aria-hidden="true"></span>
+  <span class="body">
+    <span class="line">{line}</span>
+    {#if phase === "Recording"}
+      <span class="meter" aria-hidden="true"><span style="transform: scaleX({Math.min(1, level * 1.4)})"></span></span>
+    {/if}
+  </span>
+  {#if phase === "Recording"}
+    <span class="tag hint">{hint}</span>
+  {:else if phase === "Pasted"}
+    <span class="tag">PASTED</span>
+  {/if}
+</div>
+
+<style>
+  :global(html.pill),
+  :global(html.pill body) {
+    background: transparent;
+    overflow: hidden;
+  }
+  .pill {
+    width: 280px;
+    height: 44px;
+    display: grid;
+    grid-template-columns: 8px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    padding: 0 16px;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+  }
+  .pill.rec {
+    border-color: rgba(248, 113, 113, 0.45);
+  }
+  .pill.ok {
+    border-color: rgba(45, 212, 191, 0.45);
+  }
+  .dot.rec {
+    animation: pulse 0.9s ease-in-out infinite alternate;
+  }
+  @keyframes pulse {
+    from {
+      box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.6);
+    }
+    to {
+      box-shadow: 0 0 0 5px rgba(248, 113, 113, 0);
+      opacity: 0.6;
+    }
+  }
+  .body {
+    min-width: 0;
+    display: grid;
+    gap: 5px;
+  }
+  .line {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .meter {
+    width: 100%;
+    height: 2px;
+    border-radius: 2px;
+    background: rgba(226, 232, 240, 0.1);
+    overflow: hidden;
+  }
+  .meter span {
+    display: block;
+    height: 100%;
+    background: var(--rec);
+    transform-origin: left;
+    transition: transform 50ms linear;
+  }
+  .tag {
+    font: 600 10px/1 var(--mono);
+    letter-spacing: 0.12em;
+    color: var(--ok);
+  }
+  .tag.hint {
+    color: var(--muted);
+  }
+</style>

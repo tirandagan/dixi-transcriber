@@ -1,0 +1,202 @@
+# Dixi: architecture contract
+
+Tauri 2 (Rust core) + Svelte 5 (SvelteKit, static adapter) front end. One binary, macOS Apple silicon
+first, Windows and Linux (X11) second. Replaces the Hammerspoon + Python version; the Claude Code
+skill `dixi-transcriber` at the root of github.com/tirandagan/dixi-transcriber installs and repairs it. This file is the contract between the five workers;
+change it only by agreement (leave a note in `## Changes`).
+
+Proven on this Mac (2026-12-13, scratch spikes): `transcribe-cpp` 0.6 transcribes a 3.4 s clip in
+30-40 ms on Metal with the Q8_0 GGUF; `llama-cpp-2` 0.1.161 with Qwen3-4B-Instruct-2507 Q4_K_M
+cleans in 0.14-0.46 s with the 458-token system prompt KV-cached once (model load 0.25 s). Both are
+plain `cargo build`; Metal is automatic on aarch64-apple-darwin.
+
+## Layout
+
+```
+app/
+  src/                      Svelte 5 front end (SvelteKit, adapter-static, SPA)
+    routes/+page.svelte      Board (history)        routes/words, rules, settings, onboarding, pill
+    lib/api.ts               typed invoke() wrappers + event subscriptions (the only IPC entry point)
+    lib/mock.ts              browser mock of the same API (when not inside Tauri) for design review
+    lib/tokens.css           design tokens (see the surface brief / DESIGN.md)
+  src-tauri/
+    src/main.rs, lib.rs      Tauri bootstrap, state wiring            (owner: shell)
+    src/commands.rs          #[tauri::command] layer per the IPC below (owner: shell)
+    src/tray.rs, pill.rs     tray menu, floating pill window           (owner: shell)
+    src/settings.rs          Settings struct, load/save settings.toml   (owner: shell)
+    src/state.rs             DictationState machine + channels         (owner: shell)
+    src/hotkey.rs            rdev listener thread, hold/toggle/escape   (owner: desktop-io)
+    src/audio.rs             cpal capture + rubato resample -> 16 kHz f32 (owner: desktop-io)
+    src/cues.rs              start/stop tones via rodio                 (owner: desktop-io)
+    src/paste.rs             arboard + enigo paste, keep on clipboard   (owner: desktop-io)
+    src/permissions.rs       macOS Accessibility / Input Monitoring / mic checks, open settings (owner: desktop-io)
+    src/asr.rs               transcribe-cpp session                     (owner: engine)
+    src/llm.rs               llama-cpp-2 cleaner with cached prefix     (owner: engine)
+    src/cleanup.rs           prompt assembly, dictionary, corrections, validators, learn (owner: engine)
+    src/models.rs            model catalog, download with progress, verify (owner: engine)
+    src/store.rs             ~/voice-dictate files: history.jsonl, dictionary, corrections, prompt (owner: engine)
+    src/engine.rs            the engine thread: owns asr+llm, serves Job -> Outcome (owner: engine)
+    Info.plist               NSMicrophoneUsageDescription, LSUIElement  (owner: shell)
+    tauri.conf.json, capabilities/                                      (owner: shell)
+```
+
+Each worker owns its files; touch another worker's file only to fix a compile error at the seam,
+and say so in your DONE report. `Cargo.toml` dependencies: add what you need under your own
+`# owner:` comment block; do not remove others'.
+
+## Data directory and formats (compatible with the skill's scripts)
+
+`$DATA = ~/voice-dictate/` on every OS (`dirs::home_dir()`).
+
+| File | Format | Notes |
+|---|---|---|
+| `settings.toml` | TOML, `Settings` below | written by the app; missing = defaults |
+| `cleanup_prompt.md` | Markdown; the whole file is the system prompt | first run: if `cleanup_prompt.txt` exists, copy its content; else write the default (`assets/cleanup_prompt.txt` at repo root) |
+| `dictionary.txt` | one term per line, `#` comments | unchanged |
+| `corrections.txt` | one `wrong -> right` per line, `#` comments | unchanged |
+| `history.jsonl` | one JSON object per line, `HistoryEntry` below | append-only; old lines without `id`/`acknowledged` are read with defaults |
+| `models/` | `cohere-transcribe-2.0-nano-Q8_0.gguf`, `Qwen3-4B-Instruct-2507-Q4_K_M.gguf` | from HF `handy-computer/cohere-transcribe-2.0-nano-gguf` and `unsloth/Qwen3-4B-Instruct-2507-GGUF`; sizes 528 MB and 2.50 GB |
+| `app.log` | plain text, rotated at 5 MB | |
+
+## Settings
+
+```rust
+#[derive(Serialize, Deserialize, Clone)] pub struct Settings {
+  pub hotkey: Hotkey,            // default: macOS {key:"fn"}, else {key:"right_ctrl"}
+  pub mode: Mode,                // Hold | Toggle (default Hold)
+  pub cues: bool,                // default true
+  pub language: String,          // "en" | "auto" | ISO code of the 14 (default "en")
+  pub cleanup: bool,             // default true
+  pub transcript_style: Style,   // Clean | Verbatim (default Clean)
+  pub paste: bool,               // default true (false = clipboard only)
+  pub pill: bool,                // show the floating pill (default true)
+  pub autostart: bool,           // default true after onboarding
+  pub onboarded: bool,
+}
+pub struct Hotkey { pub key: String /* rdev::Key name, e.g. "fn", "right_ctrl", "f13", "right_alt" */ }
+```
+
+## Core types
+
+```rust
+pub enum DictationState { Idle, Recording{since: Instant}, Transcribing, Pasted{text: String}, Error(String), Paused }
+pub struct Job { pub pcm16k: Vec<f32>, pub raw_only: bool, pub seconds: f32 }
+pub struct Outcome { pub raw: String, pub text: String, pub fallback: Option<String>, pub asr_ms: u32, pub clean_ms: u32, pub changes: Vec<Change> }
+pub struct Change { pub from: String, pub to: String, pub source: ChangeSource } // Correction | Dictionary | Cleanup
+pub struct HistoryEntry { pub id: String /* ulid */, pub ts: String /* RFC3339 local */, pub raw: String, pub text: String,
+  pub mode: String /* "clean"|"raw"|"learn" */, pub fallback: Option<String>, pub asr_ms: u32, pub clean_ms: u32,
+  pub acknowledged: bool, pub changes: Vec<Change>,
+  // learn entries only:
+  pub pasted: Option<String>, pub corrected: Option<String>, pub corrections: Option<Vec<String>>, pub terms: Option<Vec<String>> }
+pub struct LearnResult { pub corrections: Vec<String> /* "wrong -> right" */, pub terms: Vec<String> }
+pub enum ModelStatus { Missing, Downloading{ bytes: u64, total: u64 }, Present, Loading, Loaded, Failed(String) }
+pub struct Status { pub state: String, pub asr: ModelStatus, pub llm: ModelStatus, pub permissions: Permissions, pub hotkey: Hotkey, pub mode: Mode, pub version: String }
+pub struct Permissions { pub accessibility: PermState, pub input_monitoring: PermState, pub microphone: PermState } // Granted | Denied | Unknown | NotNeeded
+```
+
+## Engine API (engine worker; shell calls these)
+
+```rust
+// engine.rs: one thread owns both models (neither context is Send). Shell talks to it over channels.
+pub struct EngineHandle { /* Sender<EngineMsg> */ }
+pub enum EngineMsg {
+  Transcribe { job: Job, reply: oneshot::Sender<Result<Outcome, String>> },
+  Learn { pasted: String, corrected: String, reply: oneshot::Sender<Result<LearnResult, String>> },
+  Reload { reply: oneshot::Sender<Result<(), String>> },     // re-read prompt/dictionary/corrections, rebuild prefix
+  Eval { reply: oneshot::Sender<Result<Vec<EvalCase>, String>>, progress: Sender<EvalCase> },
+  SetLanguage(String), SetStyle(Style),
+}
+pub fn start_engine(data_dir: PathBuf, settings: Settings, status_tx: Sender<EngineEvent>) -> EngineHandle;
+pub enum EngineEvent { Asr(ModelStatus), Llm(ModelStatus) }
+// models.rs
+pub fn model_status(data_dir: &Path) -> (ModelStatus, ModelStatus);
+pub fn download_models(data_dir: PathBuf, progress: Sender<(ModelKind, u64, u64)>) -> Result<(), String>; // resumable, verifies size
+// cleanup.rs is the reference for prompt assembly, corrections, output hygiene and learning:
+pub fn build_system_prompt(prompt: &str, dictionary: &[String], corrections: &[(String,String)], language: &str) -> String;
+pub fn wrap_transcript(raw: &str) -> String;
+pub fn apply_corrections(text: &str, pairs: &[(String,String)]) -> String;
+pub fn sanitize(out: &str) -> String;
+pub fn implausible(raw: &str, out: &str) -> Option<&'static str>;
+pub fn learn_pairs(pasted: &str, corrected: &str) -> Vec<(String,String)>;
+pub fn learn_terms(pasted: &str, corrected: &str) -> Vec<String>;
+pub struct EvalCase { pub input: String, pub output: String, pub ms: u32, pub fallback: Option<String> }
+// store.rs
+pub struct Store { data_dir: PathBuf }  // read/write the files above; append_history, list_history(limit, offset), acknowledge(id), set/get dictionary, corrections, prompt
+```
+
+## Desktop I/O API (desktop-io worker; shell calls these)
+
+```rust
+// hotkey.rs
+pub enum KeyEvent { Down, Up, Escape }
+pub fn start_hotkey_listener(initial: Hotkey, tx: Sender<KeyEvent>) -> HotkeyHandle; // handle.set_key(Hotkey); handle.capture_next(reply: oneshot) -> Hotkey (next bare key pressed)
+pub fn key_label(h: &Hotkey) -> String; // "fn", "Right Ctrl", "F13"
+// audio.rs
+pub struct Recorder;  pub fn start(&mut self) -> Result<(), String>; pub fn stop(&mut self) -> Job; pub fn level(&self) -> f32 /* 0..1 rms for the pill */
+pub fn list_inputs() -> Vec<String>;
+// cues.rs
+pub struct Cues; pub fn start(&self); pub fn stop(&self); pub fn error(&self);   // non-blocking, own thread
+// paste.rs
+pub fn paste_text(text: &str, paste: bool) -> Result<(), String>; // set clipboard; if paste, send Cmd/Ctrl+V after 60 ms; text stays on clipboard
+// permissions.rs
+pub fn check() -> Permissions; pub fn open_settings(which: &str); pub fn request_accessibility();
+```
+
+macOS: fn is `rdev::Key::Function` (keycode 63) in rdev 0.5.3; do not use rdev git master (its
+flagsChanged handler drops fn). Windows/Linux: `Key::ControlRight`. Hold mode: Down starts, Up stops,
+any other key down cancels. Toggle mode: Down flips; Escape cancels. Minimum hold 350 ms.
+
+## Shell responsibilities (shell worker)
+
+- `lib.rs`: build the app; spawn hotkey listener, engine, cues; own `DictationState` behind a Mutex in Tauri state; the state loop: KeyEvent::Down -> cues.start, recorder.start, state Recording, show pill; Up -> recorder.stop -> Job -> engine Transcribe -> Outcome -> paste_text -> history append -> state Pasted (1.2 s) -> Idle. Emit every state change as event `dictation-state`.
+- Tray (menu bar) menu, rebuilt on state/status change:
+  ```
+  ● Ready · hold fn to dictate            (disabled status line; "Listening…", "Transcribing…", "Models downloading 41%", "Accessibility needed")
+  ─
+  Last: "Please give credit to Tiran Da…"  (disabled, 48 chars)
+  Correct last dictation…                 (opens main window on Board with the last entry selected and the teach panel open)
+  Paste again
+  ─
+  ✓ Clean up with AI
+  ✓ Hold to talk   /   Tap to toggle      (check items, exclusive)
+  Pause dictation
+  ─
+  Open Dixi                              (main window, Board)
+  Words & corrections · Rules · Settings  (main window routes)
+  ─
+  Download models… / Grant Accessibility…  (only when needed)
+  Quit
+  ```
+  macOS title: 🎙 / 🔴 / ⏳ text via tray title; Windows/Linux: icon variants.
+- Pill: window label `pill`, 280x44, transparent, no decorations, always on top, skip taskbar, not focusable, bottom-centre of the monitor with the cursor; shown during Recording/Transcribing and 1.2 s after Pasted; route `/pill`, receives `dictation-state` and `audio-level` events (level at 20 Hz while recording).
+- Main window label `main`, 1240x820 min 960x640, hidden at launch unless `!settings.onboarded` (then `/onboarding`). macOS `LSUIElement` (no Dock icon) via Info.plist; `tauri-plugin-autostart`; `tauri-plugin-opener` for links; single instance.
+- Commands (all return `Result<T, String>`; names are the contract with the UI):
+  ```
+  get_status() -> Status                       get_settings() -> Settings        set_settings(settings) -> Settings
+  list_history(limit, offset, filter?) -> Vec<HistoryEntry>   acknowledge(id)   copy_text(id)   paste_again()
+  teach(pasted, corrected) -> LearnResult      reload_rules()
+  get_dictionary() -> Vec<String>              set_dictionary(terms)             get_corrections() -> Vec<[String;2]>   set_corrections(pairs)
+  get_prompt() -> String                       set_prompt(markdown)              run_eval() -> Vec<EvalCase>  (also emits eval-progress per case)
+  download_models()  (emits model-progress {kind, bytes, total})               check_permissions() -> Permissions   open_permission_settings(which)
+  capture_hotkey() -> Hotkey                   test_recording() -> Outcome (records 4 s, transcribes, no paste)
+  set_paused(bool)                             open_main(route)                  quit()
+  ```
+  Events: `dictation-state {state, text?, detail?}`, `audio-level {rms}`, `history-added {entry}`, `learned {result}`, `model-progress`, `status-changed {status}`, `eval-progress {case}`.
+
+## Front end (ui worker)
+
+- `lib/api.ts` wraps every command and event above with TypeScript types mirroring the Rust structs (snake_case JSON). When `window.__TAURI_INTERNALS__` is absent, `api.ts` uses `lib/mock.ts` (realistic data from the repo's history: see `assets/eval_cleanup.py` cases and `docs/mock-history.json` which the ui worker writes) so `npm run dev` renders every screen in a browser for design review and screenshots.
+- Pages: `/` Board, `/words` Dictionary & corrections, `/rules` prompt editor + eval runner, `/settings`, `/onboarding`, `/pill`. Visual world: the surface brief `.impeccable/surfaces/app-src-routes-page-svelte.md` (direction contract) and the chosen sketch `.impeccable/mocks/decision/challenger-gateboard.html`; craft floor `~/.claude/skills/impeccable/reference/craft-floor.md`. Fonts self-hosted in `static/fonts` (Space Grotesk, Inter, JetBrains Mono; fetch with `~/.claude/skills/impeccable/scripts/impeccable font-fetch <Family>`), never Google Fonts at runtime.
+- Keyboard: every control reachable; Esc closes panels; `/` focuses search on the Board.
+
+## Platform notes
+
+- Build features in `src-tauri/Cargo.toml`: `[features] cuda = ["llama-cpp-2/cuda", "transcribe-cpp/cuda"]  vulkan = [...]`; Metal needs nothing. CI matrix later: macos-14 (arm64), windows-latest, ubuntu-22.04.
+- macOS permissions: Accessibility (paste + key tap), Input Monitoring may be listed instead on some versions, Microphone (NSMicrophoneUsageDescription). The app must be a bundle with a stable identifier `com.tirandagan.dixi`.
+- Linux Wayland: hotkey and paste are best-effort (X11 fine); say so in onboarding when `XDG_SESSION_TYPE=wayland`.
+
+## Changes
+
+- 2026-12-13 initial.
+- 2026-12-14 renamed to Dixi: productName "Dixi", identifier `com.tirandagan.dixi`, crate `dixi` (lib `dixi_lib`), binary `dixi`, release assets `Dixi_<ver>_aarch64.dmg`, `dixi_<ver>_amd64.AppImage`, `Dixi_<ver>_x64-setup.exe`. The data folder stays `~/voice-dictate` on every OS, so existing dictionaries, corrections, history and models carry over and the skill's scripts keep working; the skill and repo keep the name `voice-dictate`.
+- 2026-12-14 repo renamed `tirandagan/dixi-transcriber`, skill folder `~/.claude/skills/dixi-transcriber`. The Hammerspoon + Python implementation (`assets/legacy/`: server.py, dictate_llm.py, eval_cleanup.py, voice-dictate.lua, the launchd plist) and `scripts/install-legacy.sh` are deleted; `app/src-tauri/src/cleanup.rs` is now the reference for the cleanup behaviour and its regression cases, wherever this file still names `dictate_llm.py` or `eval_cleanup.py`. `assets/` keeps `cleanup_prompt.txt` (embedded by cleanup.rs), `dictionary.txt` and `corrections.txt` (install.sh's starter files). `install.sh --migrate` still removes the old version from a machine.

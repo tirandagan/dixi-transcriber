@@ -1,0 +1,98 @@
+{
+  "title": "Choose the visual world for voice-dictate",
+  "question": "The roll assigned The Steno Pad. Keep it, take an alternate, or re-roll. Palette and faces are pinned by you (navy, orange, teal; Space Grotesk, Inter, JetBrains Mono); every card is translated into them.",
+  "options": [
+    {
+      "id": "assigned", "kind": "assigned", "label": "The Steno Pad", "kicker": "THE ROLL",
+      "lineage": "secretary's stenographer notebook: ruled lines, the red margin rule, notes and fixes written in the margin",
+      "thesis": "Every screen is a ruled page with a margin: the text lives on the lines, and everything about it (state, time, corrections, teaching) lives in the margin beside it. It refuses the category's grey settings app with a sidebar of toggles.",
+      "palette": ["#0A0E1C", "#111830", "#FB923C", "#2DD4BF", "#E2E8F0"],
+      "materials": ["hairline ruled rows on navy", "one orange margin rule per page", "teal marks for confirmed", "JetBrains Mono for times and codes"],
+      "viewport": "Main window 1440x900. Left: a narrow rail of four pages (Dictations, Words, Rules, Settings) set like tabs cut into the pad's edge. Content: a ruled page. The orange margin rule runs top to bottom at 96 px; left of it, in mono, each dictation's time and a state mark (teal tick, orange pending, grey raw). Right of it, on the lines, the pasted text, with what was heard folded beneath in muted type. The newest line is at the top with its timing (0.03 s + 0.31 s). The primary action, Teach from this, sits in the margin of the selected line. The floating pill is a torn strip of the same pad: margin mark plus one line.",
+      "risk": "If the rules and margin are drawn timidly it collapses into a dark table with a coloured border; the margin must do real work on every screen, including Settings.",
+      "raised": [
+        {"from": "challenger-datamatics", "raise": "Tabular discipline: every time, duration and count sits in a strict mono column; numbers never float in prose."},
+        {"from": "challenger-shelf", "raise": "Focus discipline: the selected line lifts and the rest of the page dims a step, so one dictation at a time is in hand."},
+        {"from": "challenger-timetable", "raise": "Two type sizes only across the app; rank is carried by weight, case and the margin, never by a third size."},
+        {"from": "challenger-monochrome", "raise": "Claim and proof: each onboarding step is paired with its live check (permission granted, model present) before the next unlocks."},
+        {"from": "challenger-crouwel", "raise": "The rules are the layout grid: all spacing is a multiple of the line height, and the grid stays faintly visible."}
+      ],
+      "html": ".impeccable/mocks/decision/assigned.html",
+      "comp": ".impeccable/mocks/decision/assigned.png"
+    },
+    {
+      "id": "model-pick", "kind": "pick", "label": "The Marked Galley", "kicker": "IMPECCABLE’S PICK",
+      "lineage": "copy editor's proofreading marks on a galley: carets, strike-throughs, stet, notes in red pencil",
+      "thesis": "Cleaning speech into text is editing, so the app shows its work as an editor's marks: what was heard with the cleanup's changes marked on it, and your fixes as marks the app learns from.",
+      "palette": ["#0A0E1C", "#111830", "#FB923C", "#2DD4BF", "#E2E8F0"],
+      "materials": ["galley columns on navy", "orange strike and caret marks", "teal stet for kept words", "Inter for text, mono for marks"],
+      "viewport": "Main window. Top bar with the four pages. The page is a wide galley column of dictations; each shows the final text, and on hover the cleanup's marks appear inline: struck fillers, carets where punctuation went in, a bracket where a list was built. The margin at right holds the mark key and the Teach action. The pill is a caret blinking on a short rule.",
+      "risk": "The most literal reading of the product, and the direction most runs in this category would land on; marks on every line can turn into noise if not gated to hover and selection.",
+      "html": ".impeccable/mocks/decision/model-pick.html",
+      "comp": ".impeccable/mocks/decision/model-pick.png"
+    },
+    {
+      "id": "challenger-gateboard", "kind": "challenger", "catalogId": "vernacular-ephemera-boarding-pass-and-gate-board",
+      "label": "Gate Board", "verdict": "competitive",
+      "lineage": "airport departure board and segmented boarding pass",
+      "thesis": "Dictations as a board that reranks in place, where a change (a correction learned, a fallback to raw) lights its row and holds until you have seen it.",
+      "palette": ["#0A0E1C", "#111830", "#FB923C", "#2DD4BF", "#E2E8F0"],
+      "materials": ["fixed-column board rows", "orange hold-light for a change", "segmented card for a single dictation", "mono tabular figures"],
+      "viewport": "Main window. Fixed column grid: time, heard, pasted, took, state. A learned correction flashes its row orange and keeps it lit until clicked. Selecting a row opens it as a segmented pass: heard / pasted / what changed / teach.",
+      "case": "Fuses well: the board's change-state is exactly what learning needs. Holds product clarity; loses audience identification, nobody dictating thinks of an airport.",
+      "risk": "Board rows are the right density for history but wrong for Settings and the prompt editor, which would need a second grammar.",
+      "html": ".impeccable/mocks/decision/challenger-gateboard.html",
+      "comp": ".impeccable/mocks/decision/challenger-gateboard.png",
+      "hero": "https://impeccable.style/worlds/cards/vernacular-ephemera-boarding-pass-and-gate-board-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/vernacular-ephemera-boarding-pass-and-gate-board.webp"
+    },
+    {
+      "id": "challenger-datamatics", "kind": "challenger", "catalogId": "ikeda-datamatics", "label": "Datamatics field", "verdict": "declined",
+      "lineage": "Ryoji Ikeda data-sublime barcode fields", "palette": ["#000000", "#FFFFFF"], "materials": ["hairline bars", "strobe inversion"],
+      "case": "Pure black and white contradicts the pinned palette, and strobing fields read as art, not a tool someone dictates with.",
+      "kept": "Tabular discipline for every number.",
+      "hero": "https://impeccable.style/worlds/cards/ikeda-datamatics-hero.webp"
+    },
+    {
+      "id": "challenger-shelf", "kind": "challenger", "catalogId": "pop-culture-shelf-streaming-title-card-wall", "label": "Title-card wall", "verdict": "declined",
+      "lineage": "streaming service poster rows", "palette": ["#0A0E1C", "#FB923C"], "materials": ["poster tiles", "row dimming"],
+      "case": "Dictations are text, not artwork; poster tiles have nothing to show.",
+      "kept": "The selected item lifts, everything else dims.",
+      "hero": "https://impeccable.style/worlds/cards/pop-culture-shelf-streaming-title-card-wall-hero.webp"
+    },
+    {
+      "id": "challenger-timetable", "kind": "challenger", "catalogId": "rw-timetable-slide-rack", "label": "Timetable slide rack", "verdict": "declined",
+      "lineage": "1971 pocket airline timetable on a light table", "palette": ["#D4A017", "#1E293B", "#F3EAD8"], "materials": ["raked glass slides", "one type size"],
+      "case": "Goldenrod glass and an 11-degree rake fight the pinned palette and read as an artifact before a tool.",
+      "kept": "Two type sizes only; rank by weight and case.",
+      "hero": "https://impeccable.style/worlds/cards/rw-timetable-slide-rack-hero.webp"
+    },
+    {
+      "id": "challenger-monochrome", "kind": "challenger", "catalogId": "digital-design-canon-monochrome-product-marketing", "label": "Monochrome product page", "verdict": "declined",
+      "lineage": "near-black on near-white software marketing", "palette": ["#FAFAFA", "#111827", "#FB923C"], "materials": ["neutral scale", "framed screenshots"],
+      "case": "A grey screen with one accent is the category default the mode rules name; it is also a marketing grammar, not a working screen.",
+      "kept": "Claim paired with proof in onboarding.",
+      "hero": "https://impeccable.style/worlds/cards/digital-design-canon-monochrome-product-marketing-hero.webp"
+    },
+    {
+      "id": "challenger-crouwel", "kind": "challenger", "catalogId": "crouwel-grid-specimen", "label": "Crouwel grid specimen", "verdict": "declined",
+      "lineage": "Wim Crouwel gridded type specimens", "palette": ["#FFFFFF", "#2563EB"], "materials": ["visible construction grid", "monumental letterforms"],
+      "case": "Monumental letterforms have no job on a screen whose content is other people's sentences.",
+      "kept": "The grid stays visible as the armature.",
+      "hero": "https://impeccable.style/worlds/cards/crouwel-grid-specimen-hero.webp"
+    }
+  ],
+  "reroll": {"registers": ["safer", "bolder"]},
+  "buildPath": {"value": "code", "toggle": true},
+  "canon": true,
+  "canonCard": {
+    "kind": "canon", "label": "The category standard",
+    "thesis": "A dark desktop settings app: left sidebar of sections, cards of toggles and selects, a table for history. Executed impeccably, in your palette.",
+    "palette": ["#0A0E1C", "#111830", "#FB923C", "#E2E8F0"],
+    "materials": ["sidebar + cards", "toggle switches", "data table"],
+    "viewport": "Sidebar with icons and labels; History as a table with search; Settings as grouped cards.",
+    "risk": "Indistinguishable from every other tray app.",
+    "html": ".impeccable/mocks/decision/canon.html",
+    "comp": ".impeccable/mocks/decision/canon.png"
+  }
+}

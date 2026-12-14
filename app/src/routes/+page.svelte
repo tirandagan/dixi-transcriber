@@ -1,0 +1,457 @@
+<script lang="ts">
+  import { flip } from "svelte/animate";
+  import { fly } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
+  import { onMount, tick } from "svelte";
+  import { api, keyLabel, type HistoryEntry } from "$lib/api";
+  import { live } from "$lib/app.svelte";
+  import { hhmm, day, todayStr, secs, rowState, taughtIds, learnSummary, type RowState } from "$lib/board";
+  import Pass from "$lib/components/Pass.svelte";
+  import Becomes from "$lib/components/Becomes.svelte";
+
+  let entries = $state<HistoryEntry[]>([]);
+  let loaded = $state(false);
+  let selectedId = $state<string | null>(null);
+  let today = $state(false);
+  let rawOnly = $state(false);
+  let taughtOnly = $state(false);
+  let q = $state("");
+  let search = $state<HTMLInputElement>();
+  let list = $state<HTMLOListElement>();
+  let reduced = $state(false);
+
+  const taught = $derived(taughtIds(entries));
+  const states = $derived(new Map(entries.map((e) => [e.id, rowState(e, taught)])));
+  // SEQ: position in the whole history, oldest = 1.
+  const seqs = $derived(new Map(entries.map((e, i) => [e.id, entries.length - i])));
+  const latestDictation = $derived(entries.find((e) => e.mode !== "learn")?.id);
+  const tday = todayStr();
+
+  const rows = $derived.by(() => {
+    const needle = q.trim().toLowerCase();
+    return entries.filter((e) => {
+      const s = states.get(e.id)!;
+      if (today && day(e.ts) !== tday) return false;
+      if (rawOnly && !e.fallback) return false;
+      if (taughtOnly && s !== "LEARNED" && s !== "TAUGHT") return false;
+      if (!needle) return true;
+      return [e.raw, e.text, e.pasted, e.corrected].some((t) => t?.toLowerCase().includes(needle));
+    });
+  });
+  const counts = $derived({
+    today: entries.filter((e) => day(e.ts) === tday).length,
+    raw: entries.filter((e) => e.fallback).length,
+    taught: entries.filter((e) => ["LEARNED", "TAUGHT"].includes(states.get(e.id)!)).length,
+  });
+  const filtered = $derived(today || rawOnly || taughtOnly || q.trim() !== "");
+  const selected = $derived(entries.find((e) => e.id === selectedId) ?? null);
+  const hotkey = $derived(live.status ? keyLabel(live.status.hotkey.key) : "fn");
+  const verb = $derived(live.status?.mode === "Toggle" ? "Tap" : "Hold");
+
+  async function load() {
+    const fetched = await api.list_history(500, 0, null);
+    // Keep local acknowledgements if a reload races an acknowledge.
+    const acked = new Set(entries.filter((e) => e.acknowledged).map((e) => e.id));
+    entries = fetched.map((e) => (acked.has(e.id) ? { ...e, acknowledged: true } : e));
+    loaded = true;
+    if (selectedId === null) selectedId = (entries.find((e) => !e.acknowledged) ?? entries[0])?.id ?? null;
+  }
+
+  onMount(() => {
+    const mq = matchMedia("(prefers-reduced-motion: reduce)");
+    reduced = mq.matches;
+    mq.onchange = () => (reduced = mq.matches);
+    load();
+    const subs = [
+      api.onHistoryAdded((e) => {
+        if (entries.some((x) => x.id === e.id)) return;
+        entries = [e, ...entries];
+      }),
+      api.onLearned(() => load()),
+    ];
+    return () => subs.forEach((p) => p.then((un) => un()));
+  });
+
+  function select(e: HistoryEntry) {
+    selectedId = e.id;
+    if (!e.acknowledged) {
+      e.acknowledged = true;
+      api.acknowledge(e.id);
+    }
+  }
+
+  async function move(delta: number, from: HistoryEntry) {
+    const i = rows.findIndex((r) => r.id === from.id);
+    const next = rows[Math.max(0, Math.min(rows.length - 1, i + delta))];
+    if (!next || next.id === from.id) return;
+    select(next);
+    await tick();
+    list?.querySelector<HTMLButtonElement>(`[data-id="${next.id}"]`)?.focus();
+  }
+
+  function rowKey(ev: KeyboardEvent, e: HistoryEntry) {
+    if (ev.key === "ArrowDown") { ev.preventDefault(); move(1, e); }
+    else if (ev.key === "ArrowUp") { ev.preventDefault(); move(-1, e); }
+  }
+
+  function windowKey(ev: KeyboardEvent) {
+    const t = ev.target as HTMLElement;
+    const typing = t.matches("input, textarea, select, [contenteditable]");
+    if (ev.key === "/" && !typing) {
+      ev.preventDefault();
+      search?.focus();
+    } else if (ev.key === "Escape") {
+      if (t === search && q) q = "";
+      else if (!typing) selectedId = null;
+    }
+  }
+
+  function clearFilters() {
+    today = rawOnly = taughtOnly = false;
+    q = "";
+  }
+
+  const one = (s: string) => s.replace(/\s*\n+\s*/g, " ");
+  function heard(e: HistoryEntry): string {
+    return one(e.raw) || "(silence)";
+  }
+  /** A learn row shows its first pair: what was pasted, and what it becomes. */
+  function learnPair(e: HistoryEntry): [string, string] {
+    const c = e.corrections?.[0];
+    if (c) return c.split(" -> ") as [string, string];
+    return [one(e.pasted ?? ""), one(e.corrected ?? "")];
+  }
+  function pasted(e: HistoryEntry): string {
+    return e.mode === "learn" ? learnSummary(e) : one(e.text) || "(nothing pasted)";
+  }
+  function took(e: HistoryEntry): string {
+    return e.mode === "learn" ? "—" : secs(e.asr_ms + e.clean_ms);
+  }
+  const tone = (s: RowState) => (s === "RAW" || s === "EMPTY" ? "muted" : s === "CORRECTED" || s === "LEARNED" ? "hot" : "ok");
+</script>
+
+<svelte:window onkeydown={windowKey} />
+
+<div class="page" class:open={selected}>
+  <section class="left" aria-label="Dictation board">
+    <div class="filters">
+      <div class="chips" role="group" aria-label="Filters">
+        <button class="chip" aria-pressed={today} onclick={() => (today = !today)}>Today <span class="num">{counts.today}</span></button>
+        <button class="chip" aria-pressed={rawOnly} onclick={() => (rawOnly = !rawOnly)}>Fell back to raw <span class="num">{counts.raw}</span></button>
+        <button class="chip" aria-pressed={taughtOnly} onclick={() => (taughtOnly = !taughtOnly)}>Taught <span class="num">{counts.taught}</span></button>
+      </div>
+      <label class="search">
+        <span class="sr-only">Search dictations</span>
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+        <input bind:this={search} bind:value={q} type="search" placeholder="Search what was heard or pasted" />
+        <kbd aria-hidden="true">/</kbd>
+      </label>
+    </div>
+
+    <div class="board">
+      <div class="hd label" aria-hidden="true">
+        <span>Time</span><span>Heard</span><span>Pasted</span><span class="r">Took</span><span>State</span>
+      </div>
+
+      {#if loaded && entries.length === 0}
+        <div class="empty">
+          <p class="display big">Nothing dictated yet.</p>
+          <p>{verb} <kbd>{hotkey}</kbd> and speak. Each dictation lands here with what was heard and what was pasted.</p>
+        </div>
+      {:else if loaded && rows.length === 0}
+        <div class="empty">
+          <p>No dictations match these filters.</p>
+          <button class="btn btn-quiet" onclick={clearFilters}>Clear filters</button>
+        </div>
+      {:else}
+        <ol class="rows" bind:this={list}>
+          {#each rows as e (e.id)}
+            {@const s = states.get(e.id)!}
+            <li
+              animate:flip={{ duration: reduced ? 0 : 240, easing: cubicOut }}
+              in:fly={{ y: reduced ? 0 : -16, duration: reduced ? 0 : 240, easing: cubicOut, opacity: 0 }}
+            >
+              <button
+                class="row {tone(s)}"
+                class:lit={!e.acknowledged}
+                class:sel={e.id === selectedId}
+                class:learn={e.mode === "learn"}
+                data-id={e.id}
+                aria-current={e.id === selectedId ? "true" : undefined}
+                onclick={() => select(e)}
+                onkeydown={(ev) => rowKey(ev, e)}
+              >
+                <span class="t num">{hhmm(e.ts)}</span>
+                {#if e.mode === "learn"}
+                  {@const [a, b] = learnPair(e)}
+                  <span class="h pair"><span class="pa">{a}</span><Becomes /><span class="pb">{b}</span></span>
+                {:else}
+                  <span class="h">{heard(e)}</span>
+                {/if}
+                <span class="p">{pasted(e)}</span>
+                <span class="k num r">{took(e)}</span>
+                <span class="s"><span class="stamp">{s}</span>{#if !e.acknowledged}<span class="sr-only"> (new, not yet looked at)</span>{/if}</span>
+              </button>
+            </li>
+          {/each}
+        </ol>
+      {/if}
+    </div>
+    <p class="foot label" aria-live="polite">
+      {#if filtered}{rows.length} of {entries.length} shown{:else}{entries.length} dictations · newest first{/if}
+    </p>
+  </section>
+
+  {#if selected}
+    <Pass
+      entry={selected}
+      seq={seqs.get(selected.id) ?? 0}
+      latest={selected.id === latestDictation}
+      onclose={() => (selectedId = null)}
+      onlearned={() => select(selected)}
+    />
+  {/if}
+</div>
+
+<style>
+  .page {
+    height: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    padding: 24px var(--gutter) 20px;
+  }
+  .page.open {
+    grid-template-columns: minmax(0, 1fr) 380px;
+  }
+  .left {
+    min-height: 0;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    gap: 14px;
+  }
+
+  .filters {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .chips {
+    display: flex;
+    gap: 8px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--muted);
+    transition: color 160ms var(--ease), border-color 160ms var(--ease), background-color 160ms var(--ease);
+  }
+  .chip .num {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .chip:hover {
+    color: var(--text);
+    border-color: var(--muted);
+  }
+  .chip[aria-pressed="true"] {
+    color: var(--text);
+    border-color: var(--hot);
+    background: var(--hot-wash-2);
+  }
+  .chip[aria-pressed="true"] .num {
+    color: var(--hot);
+  }
+  .search {
+    margin-left: auto;
+    flex: 0 1 340px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 8px 0 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-s);
+    color: var(--muted);
+    transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+  }
+  .search:focus-within {
+    border-color: var(--hot);
+    box-shadow: 0 0 0 3px rgba(251, 146, 60, 0.2);
+  }
+  .search input {
+    flex: 1;
+    min-width: 0;
+    background: none;
+    border: 0;
+    outline: none;
+    font-size: 13px;
+    color: var(--text);
+  }
+  .search input::placeholder {
+    color: var(--muted);
+  }
+  .search input::-webkit-search-cancel-button {
+    filter: invert(0.6);
+  }
+  kbd {
+    font: 500 11px/1 var(--mono);
+    padding: 3px 6px;
+    border: 1px solid var(--line-strong);
+    border-radius: 4px;
+    color: var(--muted);
+  }
+
+  .board {
+    min-height: 0;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .hd,
+  .row {
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1fr) 84px 124px;
+    align-items: center;
+  }
+  .hd {
+    height: 40px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  .hd span,
+  .row > span {
+    padding: 0 16px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .hd span + span,
+  .row > span + span {
+    border-left: 1px solid var(--line);
+  }
+  .r {
+    text-align: right;
+  }
+  .rows {
+    list-style: none;
+    padding: 0;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .rows li {
+    border-bottom: 1px solid var(--line);
+  }
+  .row {
+    width: 100%;
+    height: calc(var(--row) - 1px);
+    text-align: left;
+    background: transparent;
+    transition: background-color var(--move) var(--ease);
+  }
+  .row > span {
+    display: block;
+    line-height: calc(var(--row) - 1px);
+  }
+  .row:hover {
+    background: rgba(226, 232, 240, 0.035);
+  }
+  .row:focus-visible {
+    outline-offset: -2px;
+    border-radius: 0;
+  }
+  .t,
+  .k {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .h {
+    color: var(--muted);
+  }
+  .s {
+    font: 600 11px/1 var(--mono);
+    letter-spacing: 0.1em;
+    color: var(--ok);
+  }
+  .row.muted .s {
+    color: var(--muted);
+  }
+  .row.hot .s {
+    color: var(--hot);
+  }
+  .row.learn .h {
+    color: var(--text);
+  }
+
+  .row.learn .pair {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .pair .pa,
+  .pair .pb {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pair .pa {
+    color: var(--muted);
+    text-decoration: line-through;
+    text-decoration-color: rgba(139, 150, 174, 0.6);
+  }
+
+  /* the hold: an unacknowledged row carries its state as an inverted stamp until it is opened */
+  .stamp {
+    display: inline-block;
+    padding: 5px 7px;
+    margin-left: -7px;
+    border-radius: 3px;
+    line-height: 1;
+    letter-spacing: 0.08em;
+  }
+  .row.lit .stamp {
+    background: var(--hot);
+    color: var(--hot-ink);
+  }
+  .row.lit .t {
+    color: var(--hot);
+  }
+  .row.sel {
+    background: var(--panel-2);
+  }
+  .row.sel:not(.lit) .t {
+    color: var(--text);
+  }
+  .rows:has(.sel) .row:not(.sel):not(.lit) .p {
+    color: #b9c2d3;
+  }
+
+  .empty {
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 14px;
+    padding: 48px;
+    text-align: center;
+    color: var(--muted);
+  }
+  .empty .big {
+    font-size: 28px;
+    color: var(--text);
+  }
+  .empty kbd {
+    font-size: 13px;
+    color: var(--text);
+  }
+  .foot {
+    font-size: 10px;
+  }
+</style>

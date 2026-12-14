@@ -1,0 +1,85 @@
+[package]
+name = "dixi"
+version = "0.1.0"
+description = "Dixi"
+authors = ["Tiran Dagan"]
+edition = "2024"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "dixi_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# owner: shell
+tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
+tauri-plugin-opener = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+dirs = "6"
+log = { version = "0.4", features = ["std"] }
+oneshot = "0.1"   # shared with engine/desktop-io: keep one copy
+hound = "3.5"     # --selftest reads a WAV
+# end owner: shell
+
+# owner: desktop-io
+rdev = "0.5.3"
+cpal = "0.18"
+rubato = "5"
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
+arboard = "3"
+enigo = "0.6"
+
+# (end of [dependencies]: add shared deps ABOVE this line; the sections below are target-specific)
+
+# owner: engine
+transcribe-cpp = "0.6"
+llama-cpp-2 = "0.1.161"
+similar = "2"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+ulid = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# end owner: engine
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# owner: shell
+objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSResponder"] }
+# owner: desktop-io
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat"] }
+core-foundation = "0.10"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# owner: desktop-io
+arboard = { version = "3", features = ["wayland-data-control"] }
+
+[features]
+# owner: engine (GPU backends besides Metal, which is automatic on Apple silicon)
+cuda = ["llama-cpp-2/cuda", "transcribe-cpp/cuda"]
+vulkan = ["llama-cpp-2/vulkan", "transcribe-cpp/vulkan"]
+
+[dev-dependencies]
+# owner: desktop-io
+hound = "3.5"
+
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
+
+[patch.crates-io]
+rdev = { path = "vendor/rdev" }  # macOS 26: TSM lookup off the main thread traps; vendored with that lookup removed

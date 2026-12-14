@@ -1,3 +1,13 @@
 .DS_Store
 *.bak
 __pycache__/
+
+# app build output and dependencies (app/.gitignore covers them too)
+app/node_modules/
+app/build/
+app/src-tauri/target/
+app/src-tauri/gen/schemas/
+
+# design review screenshots
+.impeccable/review/
+BRIEF.md

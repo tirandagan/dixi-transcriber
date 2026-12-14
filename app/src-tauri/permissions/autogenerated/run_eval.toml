@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-run-eval"
+description = "Enables the run_eval command without any pre-configured scope."
+commands.allow = ["run_eval"]
+
+[[permission]]
+identifier = "deny-run-eval"
+description = "Denies the run_eval command without any pre-configured scope."
+commands.deny = ["run_eval"]

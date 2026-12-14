@@ -1,0 +1,90 @@
+//! The floating pill: a small transparent window (`pill`, route `/pill`) shown while recording,
+//! transcribing and for 1.2 s after a paste, at the bottom centre of the monitor with the cursor.
+//! It never takes focus, so the paste lands in the app the user was typing into.
+
+use tauri::{AppHandle, Manager, PhysicalPosition};
+
+use crate::state::{DictationState, SharedState};
+
+pub const LABEL: &str = "pill";
+const WIDTH: f64 = 280.0;
+const HEIGHT: f64 = 44.0;
+/// Gap between the pill and the bottom of the monitor's work area, in logical px.
+const BOTTOM_GAP: f64 = 72.0;
+
+/// Shows or hides the pill for a state.
+pub fn sync(app: &AppHandle, state: &DictationState) {
+    let Some(win) = app.get_webview_window(LABEL) else { return };
+    let wanted = app.state::<SharedState>().settings().pill
+        && matches!(
+            state,
+            DictationState::Recording { .. } | DictationState::Transcribing | DictationState::Pasted { .. }
+        );
+    if wanted {
+        // Position only when it appears, so it does not jump between monitors mid-dictation.
+        if matches!(state, DictationState::Recording { .. }) || !win.is_visible().unwrap_or(false) {
+            place(app, &win);
+        }
+        show_without_focus(&win);
+    } else {
+        let _ = win.hide();
+    }
+}
+
+fn place(app: &AppHandle, win: &tauri::WebviewWindow) {
+    let cursor = app.cursor_position().ok();
+    let monitors = app.available_monitors().unwrap_or_default();
+    let monitor = cursor
+        .and_then(|c| {
+            monitors.iter().find(|m| {
+                let (p, s) = (m.position(), m.size());
+                c.x >= p.x as f64 && c.x < (p.x + s.width as i32) as f64 && c.y >= p.y as f64 && c.y < (p.y + s.height as i32) as f64
+            })
+        })
+        .cloned()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let Some(m) = monitor else { return };
+    let scale = m.scale_factor();
+    let area = m.work_area();
+    let x = area.position.x as f64 + (area.size.width as f64 - WIDTH * scale) / 2.0;
+    let y = area.position.y as f64 + area.size.height as f64 - (HEIGHT + BOTTOM_GAP) * scale;
+    let _ = win.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+}
+
+/// `show()` would make the window key on macOS and steal focus from the target app, so order it
+/// front without activating there.
+fn show_without_focus(win: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let w = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            if let Ok(ptr) = w.ns_window() {
+                let ns: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+                ns.orderFrontRegardless();
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = win.show();
+    }
+}
+
+/// One-time window setup after the app starts.
+pub fn init(app: &AppHandle) {
+    let Some(win) = app.get_webview_window(LABEL) else { return };
+    let _ = win.set_focusable(false);
+    let _ = win.set_ignore_cursor_events(true);
+    let _ = win.set_visible_on_all_workspaces(true);
+    #[cfg(target_os = "macos")]
+    {
+        let w = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            if let Ok(ptr) = w.ns_window() {
+                let ns: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+                ns.setHidesOnDeactivate(false);
+                ns.setHasShadow(false);
+            }
+        });
+    }
+}
