@@ -1,6 +1,8 @@
 # Checks on every push: type-check the Svelte front end and cargo check the Rust core on macOS
 # (Apple silicon, the primary target), and build the release binary and bundle on Linux and Windows,
 # where the link (two ggml copies, see app/ARCHITECTURE.md "Native libraries") is the fragile part.
+# The CUDA and Vulkan builds take far longer, so they run weekly and by hand (job `gpu`), and on
+# every tag in release.yml; a push only builds the CPU variants.
 name: ci
 
 on:
@@ -9,9 +11,13 @@ on:
     paths: ["app/**", ".github/workflows/ci.yml"]
   pull_request:
     paths: ["app/**", ".github/workflows/ci.yml"]
+  schedule:
+    - cron: "17 4 * * 1"   # Mondays 04:17 UTC: the GPU builds
+  workflow_dispatch:
 
 jobs:
   check:
+    if: github.event_name != 'schedule'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +49,7 @@ jobs:
           cargo check
 
   build:
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -115,3 +122,102 @@ jobs:
           mkdir x && dpkg -x "$deb" x
           ls x/usr/lib/Dixi
           ! ldd x/usr/bin/dixi | tee /dev/stderr | grep 'not found'
+
+  gpu:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ubuntu-22.04, windows-latest]
+        variant: [cuda, vulkan]
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: ${{ matrix.variant == 'cuda' && 300 || 120 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space for the CUDA toolkit
+        if: runner.os == 'Linux' && matrix.variant == 'cuda'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+
+      - name: Linux build packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev cmake libclang-dev
+
+      # Keep these three steps the same as in release.yml.
+      - name: CUDA toolkit
+        if: matrix.variant == 'cuda'
+        uses: Jimver/cuda-toolkit@3d45d157f327c09c04b50ee6ccdea2d9d017ec76 # v0.2.35
+        with:
+          cuda: "12.9.1"
+          method: network
+          sub-packages: ${{ runner.os == 'Windows' && '["nvcc", "nvvm", "crt", "cudart", "cublas", "cublas_dev", "thrust", "visual_studio_integration"]' || '["nvcc", "cudart-dev", "cccl"]' }}
+          non-cuda-sub-packages: ${{ runner.os == 'Linux' && '["libcublas", "libcublas-dev"]' || '[]' }}
+          use-github-cache: false
+
+      - name: CUDA build settings
+        if: matrix.variant == 'cuda'
+        shell: bash
+        run: |
+          archs="75-virtual;86-real;89-real;120-real"
+          echo "CMAKE_CUDA_ARCHITECTURES=$archs" >> "$GITHUB_ENV"
+          echo "TRANSCRIBE_CMAKE_ARGS=-DGGML_CUDA_NO_VMM=ON -DCMAKE_CUDA_ARCHITECTURES=$archs" >> "$GITHUB_ENV"
+          nvcc --version
+
+      - name: Vulkan SDK
+        if: matrix.variant == 'vulkan'
+        uses: jakoch/install-vulkan-sdk-action@7fe84289ddbf750f7eff9f8e4588e600e1dd06c8 # v1.8.1
+        with:
+          vulkan_version: "1.4.341.1"
+          cache: true
+          stripdown: true
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "app/src-tauri -> target"
+          key: ${{ matrix.variant }}
+
+      - name: cargo build --release --features gpu-${{ matrix.variant }}
+        working-directory: app/src-tauri
+        shell: bash
+        run: |
+          mkdir -p ../build
+          cargo build --release --features "gpu-${{ matrix.variant }}"
+
+      - name: The GPU libraries are staged, and one ggml per image
+        working-directory: app/src-tauri
+        shell: bash
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          shopt -s nullglob
+          du -ah native | tee -a "$GITHUB_STEP_SUMMARY"
+          has() { local f; for f in "$@"; do [ -e "$f" ] && return 0; done; return 1; }
+          has native/*ggml-"${VARIANT}"* || { echo "::error::no ggml-${VARIANT} library in native/"; exit 1; }
+          if [ "$VARIANT" = cuda ]; then
+            for lib in cudart cublas cublasLt; do
+              has native/"${lib}"64_*.dll native/lib"${lib}".so.* || { echo "::error::no $lib runtime in native/"; exit 1; }
+            done
+          fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            if nm -D --defined-only target/release/dixi | grep -w 'ggml_[a-z_0-9]*'; then
+              echo "::error::dixi exports ggml symbols"; exit 1
+            fi
+            # The CUDA build must start without the NVIDIA driver (it falls back to the CPU).
+            deps=$(ldd target/release/dixi native/*.so*)
+            if grep -E 'libcuda\.so' <<<"$deps"; then
+              echo "::error::linked against the NVIDIA driver library"; exit 1
+            fi
+            if ldd target/release/dixi | tee /dev/stderr | grep 'not found'; then
+              echo "::error::dixi has unresolved libraries"; exit 1
+            fi
+          fi
+          du -sh target/release/dixi* native | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: cargo test --release --features gpu-${{ matrix.variant }}
+        working-directory: app/src-tauri
+        shell: bash
+        run: cargo test --release --features "gpu-${{ matrix.variant }}" --lib --test build_support
