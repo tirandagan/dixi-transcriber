@@ -17,83 +17,83 @@ and `take.mp3` are byte-for-byte identical.
 `ebur128=peak=true` measured **−15.8 LUFS** integrated, **2.0 LU** loudness range
 and **−0.6 dBTP** true peak.
 
-`silencedetect=noise=-40dB:d=0.15` found 15 pauses. Times are in seconds from the
-start of the MP3. Add 0.600 s for the video timeline. Each value is rounded independently.
-
-| Start | End | Pause |
-|---:|---:|---:|
-| 1.866 | 2.503 | 0.637 |
-| 7.809 | 8.503 | 0.693 |
-| 10.920 | 11.286 | 0.365 |
-| 12.103 | 12.258 | 0.154 |
-| 14.639 | 15.785 | 1.146 |
-| 17.237 | 17.525 | 0.288 |
-| 18.715 | 18.980 | 0.265 |
-| 21.338 | 22.166 | 0.828 |
-| 22.642 | 22.868 | 0.226 |
-| 23.350 | 23.802 | 0.452 |
-| 24.444 | 24.792 | 0.348 |
-| 25.190 | 25.476 | 0.287 |
-| 26.020 | 27.032 | 1.013 |
-| 28.609 | 28.810 | 0.202 |
-| 29.708 | 29.897 | 0.189 |
-
 ## Picture and timing
 
-The voice starts at **0.600 s** and finishes at **31.640 s** at its recorded speed.
-The picture ends at **32.640 s**, one second later. Applying `setpts=1.25*(PTS-STARTPTS)`
-to the [silent source](configure.mp4) stretches 24.467 s to about 30.58 s.
-At 25 fps, `tpad` holds the final frame for about 2.06 s.
+Patrick’s unedited take starts at **0.300 s** and ends at **31.340 s**. The video
+ends at **32.340 s**, leaving one second to read the learned correction.
 
-The 1.25× limit keeps the screens in order but leaves some actions ahead of the
-corresponding words. For example, the model download click lands at 4.125 s and
-Patrick introduces the models around 9.10 s. The final correction remains visible
-through “Dixi remembers.”
+I used Whisper’s English small model to identify the words and FFmpeg’s
+`silencedetect=noise=-35dB:d=0.35` to measure the pauses between sentences.
+A shorter pass at 0.12 s located the two clause breaks in S4. The first word
+crosses −35 dB about 0.082 s into the take.
+
+The table shows the frame visible at each spoken onset in the finished MP4.
+The picture cuts on the frame containing the onset, at most 0.030 s early.
+A 1.60× factor stretches one second of source motion to 1.60 seconds.
+
+| Sentence or clause | MP3 start (s) | Video speech start (s) | Picture start (s) | Screen shown at speech start | Segment factor |
+|---|---:|---:|---:|---|---|
+| S1 · Setting up Dixi | 0.082 | 0.382 | 0.000 | Permissions, first frame | Freeze |
+| S2 · First, your Mac asks | 2.503 | 2.803 | 2.800 | Accessibility, Input Monitoring and Microphone | 1.60× + hold |
+| S3 · Then the two models download | 8.526 | 8.826 | 8.800 | Models, both downloads listed | 1.60× + hold |
+| S4a · Pick the key | 15.795 | 16.095 | 16.067 | Hotkey, Fn changes to Right Ctrl | 1.00× |
+| S4b · Have a look through the settings | 17.530 | 17.830 | 17.800 | Settings, Right Ctrl and dictation options | 1.00× |
+| S4c · And add any names | 18.980 | 19.280 | 19.267 | Words, dictionary and corrections | 1.00× |
+| S5 · After that, it’s simple | 22.169 | 22.469 | 22.467 | Board, Ready to dictate | 1.60× + holds, then 1.00× |
+| S6 · And if it ever gets a word wrong | 27.037 | 27.337 | 27.333 | Teach a correction, editor open | 1.00× |
+
+I sampled the [silent source](configure.mp4) twice per second, then checked the
+transitions frame by frame. The source is 1440 × 900 at 30 fps. Models first
+appears at 2.967 s, Hotkey at 6.033 s, Settings at 10.400 s, Words at 12.067 s,
+the Board returns at 15.733 s and the correction editor opens at 18.933 s.
+
+The edit holds the last Permissions and Models frames for about 1.25 s and
+2.36 s respectively. S4 trims idle frames and skips the “Try it now” detour
+so the key change, Settings and saved dictionary entry all fit at normal speed.
+S5 holds Ready until “hold the key” and keeps Listening visible through “talk.”
+It cuts 0.467 s of idle time after the paste. S6 trims the last 0.533 s of the
+source, leaving the Learned row visible for 2.67 s.
 
 ## Sound effects
 
-Each effect follows the original screen action at 1.25× its source timestamp.
-Levels are relative to each effect normalized to 0 dBFS peak before the master gain.
-The paste tick retains the previous cue sheet’s −14 dB setting.
+The effects follow the visible actions in each retimed segment. Levels are
+relative to each effect’s normalized peak before master gain. Clicks on screen
+changes fall at the end of any hold.
 
-| Source (s) | Video (s) | Sound and action | Level |
-|---:|---:|---|---:|
-| 0.5, 1.0, 1.6 | 0.625, 1.250, 2.000 | Open Accessibility, Input Monitoring and Microphone settings | −30 dB |
-| 2.8 | 3.500 | Continue to Models | −30 dB |
-| 3.3 | 4.125 | Download models | −30 dB |
-| 5.8 | 7.250 | Continue to Hotkey | −30 dB |
-| 6.8 | 8.500 | Change hotkey | −30 dB |
-| 8.8 | 11.000 | Continue | −30 dB |
-| 9.8 | 12.250 | Done | −30 dB |
-| 10.3 | 12.875 | Settings tab | −30 dB |
-| 11.8 | 14.750 | Words tab | −30 dB |
-| 12.7 | 15.875 | Add a term field | −30 dB |
-| 12.8–13.6 | 16.000–17.000 | Type “Tauri” | −26 dB |
-| 13.7 | 17.125 | Add | −30 dB |
-| 14.4 | 18.000 | Save dictionary | −30 dB |
-| 15.3 | 19.125 | Board tab | −30 dB |
-| 16.2 | 20.250 | Dixi start tone, Listening | −16 dB |
-| 16.9 | 21.125 | Dixi stop tone, Transcribing | −16 dB |
-| 17.8 | 22.250 | Select new dictation | −30 dB |
-| 18.5 | 23.125 | Teach a correction | −30 dB |
-| 19.1 | 23.875 | Open correction editor | −30 dB |
-| 19.3–20.5 | 24.125–25.625 | Type the correction | −26 dB |
-| 20.8 | 26.000 | Learn this correction | −30 dB |
-| 21.3 | 26.625 | Paste tick as the row shows Learned | −14 dB |
+| Video time (s) | Sound and action | Level |
+|---:|---|---:|
+| 4.133, 4.667, 5.333 | Open Accessibility, Input Monitoring and Microphone settings | −30 dB |
+| 8.800, 9.933 | Continue to Models, download both models | −30 dB |
+| 16.067, 16.800 | Continue to Hotkey, change key | −30 dB |
+| 17.800, 19.267 | Open Settings, then Words | −30 dB |
+| 20.133 | Focus the term field | −30 dB |
+| 20.267–20.734 | Type “Tauri” | −26 dB |
+| 21.000, 21.867 | Add the term, save the dictionary | −30 dB |
+| 22.467 | Return to the Board | −30 dB |
+| 24.400 | Dixi start tone, first Listening frame | −16 dB |
+| 25.800 | Dixi stop tone, first Transcribing frame | −16 dB |
+| 26.533, 27.333, 27.800 | Select the dictation, open Teach a correction, select the word | −30 dB |
+| 28.067–28.867 | Type “Trigger.dev” | −26 dB |
+| 29.333 | Learn this correction | −30 dB |
+| 29.667 | Paste tick as the Learned row appears | −14 dB |
 
 ## Mix and delivery checks
 
-The [music bed](audio/bed.mp3) runs at 0.918× tempo to cover the full video,
-with 0.5 s fades at both ends and −26 dB gain. The voice ducks the music through
-`sidechaincompress` with a 0.03 threshold, 6:1 ratio, 20 ms attack and 350 ms release.
-Two-pass `loudnorm` targeted −16 LUFS with a −1.5 dBTP ceiling. A final −0.10 dB
-gain adjustment brought the decoded AAC to target.
+The [music bed](audio/bed.mp3) runs at 0.926× tempo with 0.5 s fades and
+−26 dB gain. The voice ducks it through `sidechaincompress` with a 0.03
+threshold, 6:1 ratio, 20 ms attack and 350 ms release. Two-pass `loudnorm`
+targeted −16 LUFS with a −1.5 dBTP ceiling. A final −0.10 dB adjustment
+brought the decoded AAC to target.
+
+I checked all eight onset frames in the encoded file and compared the decoded
+audio with the two original cue waveforms. Both tones start on the matching
+status change, at frames 366 and 387 counting from zero.
 
 | Check | Measured on `configure-narrated.mp4` |
 |---|---|
-| `ffprobe` container | 32.640 s, two streams |
-| Video | H.264, 1440 × 900, 25 fps, 816 frames, 32.640 s |
-| Audio | AAC stereo, 48 kHz, 160 kb/s target, 161 kb/s measured, 32.640 s |
-| `ebur128` integrated loudness | −16.0 LUFS |
+| `ffprobe` container | 32.340 s, two streams |
+| Video | H.264, 1440 × 900, 15 fps, 485 frames, 32.333 s |
+| Audio | AAC stereo, 48 kHz, 160 kb/s target, 160.4 kb/s measured, 32.340 s |
+| `ebur128=peak=true` integrated loudness | −16.0 LUFS |
 | Loudness range | 2.0 LU |
 | True peak | −3.8 dBTP, 2.3 dB below the ceiling |
