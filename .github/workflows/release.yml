@@ -32,7 +32,7 @@ jobs:
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
               --title "Dixi $TAG" \
-              --notes "Install or update through Claude Code: say \"set up voice dictation\", or run scripts/install.sh from the skill. Hold fn (Right Ctrl on Windows/Linux), speak, release."
+              --notes-file <(bash scripts/release-notes.sh "$TAG"; printf '\n\nInstall or update through Claude Code: say "set up voice dictation", or run scripts/install.sh from the skill. Hold fn (Right Ctrl on Windows/Linux), speak, release. All release notes: CHANGELOG.md.')
           echo "id=$(gh api "repos/$GITHUB_REPOSITORY/releases" -q ".[] | select(.tag_name == \"$TAG\") | .id" | head -1)" >> "$GITHUB_OUTPUT"
 
   build:

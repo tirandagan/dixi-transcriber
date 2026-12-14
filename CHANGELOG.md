@@ -1,0 +1,51 @@
+# Release notes
+
+What changed in each Dixi release, newest first. The release workflow copies a version's section
+into the GitHub release, so every user-visible change goes here in the same commit that makes it,
+under **Unreleased** until it ships. Plain words, for the people who use the app.
+
+## Unreleased
+
+## 0.1.1 · 2026-12-14
+
+Hotkey
+- The first fn press after switching apps (full-screen apps included) is no longer ignored. The key
+  library read "pressed" or "released" from whether the whole modifier state grew or shrank; it now
+  reads the key's own bit.
+- Opening the tray menu no longer swallows the next press, and a press that lands while the previous
+  dictation is still being cleaned up is no longer cancelled as a short tap.
+- `~/voice-dictate/app.log` records every hotkey edge and state change, and `scripts/hotkey-stress.py`
+  drives the app with synthetic presses to check them.
+
+Corrections and names
+- Correction pairs are applied to what the cleanup model sees and again to what it writes. Before,
+  they only reached the text pasted when the model was off.
+- A name the speech model spells a different way each time (Tehran, Turan for Tiran) is mapped to the
+  dictionary spelling when it sounds like exactly one dictionary name and is not a common word.
+  Adding a real word to Words protects it.
+- The model no longer stretches a multi-word pair onto a lone word ("Tyrone" stays "Tiran", not the
+  full name).
+- `dixi --clean "text"` runs any sentence through the text pipeline.
+
+App
+- Quiet other audio while dictating: mutes the speakers and pauses Music or Spotify while you talk,
+  restores both afterwards. Off lets a video or a call be transcribed.
+- About: author, license, models, engines and every library with its license.
+- The microphone test shows a progress bar.
+- The pill and the board follow the dictation state again (a naming mismatch had kept them on
+  "Ready"), and the pill shows over full-screen apps.
+- The tray menu stays open while the status refreshes.
+
+Install and build
+- The installer removes the old app, its login item and its permission entries before placing a new
+  version, so a stale grant never looks on while doing nothing. Permissions are asked again.
+- Linux (AppImage, deb) and Windows (installer) builds: transcribe.cpp is built as a shared library so
+  one ggml ships per image. CI builds all three platforms.
+
+## 0.1.0 · 2026-12-14
+
+- First release: macOS on Apple silicon. Hold fn, speak, release; the text is pasted and stays on the
+  clipboard. Cohere Transcribe 2 Nano for speech, Qwen3 4B for cleanup, both on-device.
+- Tray menu, floating pill, Board (history), Words (dictionary and corrections), Rules (the cleanup
+  prompt with its regression cases), Settings (hotkey and chords, hold or toggle, cues, language).
+- Install through Claude Code with one sentence, or from the DMG.

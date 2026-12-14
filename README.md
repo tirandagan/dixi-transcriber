@@ -31,7 +31,8 @@ That is the whole install. Claude fetches this repo, puts the skill in `~/.claud
 checks what is already on your machine, installs the **Dixi** app from the latest release and
 about 3 GB of models, runs a test, and tells you the two permissions macOS makes you grant by hand:
 Accessibility and Microphone for Dixi. Runs on macOS with Apple silicon; Linux (X11) and
-Windows builds are on the releases page. First install takes a few minutes, mostly the model download.
+Windows builds are on the releases page, and what changed in each version is in
+[CHANGELOG.md](./CHANGELOG.md). First install takes a few minutes, mostly the model download.
 
 Users of the earlier Hammerspoon version run `scripts/install.sh --migrate`; the dictionary,
 corrections, history and cleanup prompt carry over.
