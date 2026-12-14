@@ -56,6 +56,7 @@ pub fn status_line(app: &AppHandle) -> String {
     let (asr, llm) = shared.models.lock().unwrap().clone();
     let text = match shared.state() {
         DictationState::Recording { .. } => "Listening…".to_string(),
+        DictationState::Transcribing if shared.models_loading() => crate::state::LOADING_DETAIL.to_string(),
         DictationState::Transcribing => "Transcribing…".to_string(),
         DictationState::Pasted { .. } => "Pasted".to_string(),
         DictationState::Error(msg) => msg,

@@ -4,6 +4,8 @@
 
   let phase = $state("Idle");
   let text = $state("");
+  // "Loading models… your words are saved", "Transcribing… 1 more waiting", "Listening · 1 in progress".
+  let detail = $state("");
   let level = $state(0);
   let status = $state<Status | null>(null);
 
@@ -12,6 +14,7 @@
     const subs = [
       api.onDictationState((e) => {
         phase = e.state;
+        detail = e.state === "Recording" || e.state === "Transcribing" ? (e.detail ?? "") : "";
         if (e.state === "Pasted") text = e.text ?? "";
         if (e.state !== "Recording") level = 0;
       }),
@@ -26,7 +29,7 @@
   const key = $derived(status ? hotkeyLabel(status.hotkey).toUpperCase() : "FN");
   const hint = $derived(status?.mode === "Toggle" ? `TAP ${key} TO STOP` : `RELEASE ${key}`);
   const line = $derived(
-    phase === "Recording" ? "Listening…" : phase === "Transcribing" ? "Transcribing…" : phase === "Pasted" ? text || "Pasted" : phase === "Paused" ? "Paused" : "Ready",
+    detail ? detail : phase === "Recording" ? "Listening…" : phase === "Transcribing" ? "Transcribing…" : phase === "Pasted" ? text || "Pasted" : phase === "Paused" ? "Paused" : "Ready",
   );
 </script>
 

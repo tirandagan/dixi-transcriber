@@ -3,6 +3,7 @@
 
 use std::num::NonZeroU32;
 use std::path::Path;
+use std::time::Instant;
 
 use llama_cpp_2::context::params::LlamaContextParams;
 use llama_cpp_2::context::LlamaContext;
@@ -15,6 +16,24 @@ use llama_cpp_2::sampling::LlamaSampler;
 use crate::cleanup::{apply_corrections, implausible, is_filler_only, sanitize, wrap_transcript};
 
 const N_CTX: u32 = 4096;
+
+/// Most tokens the model may write for a transcript of `raw_tokens` tokens. Cleanup shortens text,
+/// so twice the input plus room for punctuation and a list's line breaks is plenty; a model that
+/// loops stops here instead of running on (a one-word dictation used to allow 512 tokens).
+pub fn max_new_tokens(raw_tokens: usize) -> usize {
+    2 * raw_tokens + 64
+}
+
+/// Why generation stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    /// The model ended its turn.
+    Done,
+    /// Out of tokens (budget or context).
+    Tokens,
+    /// Past the deadline.
+    Time,
+}
 
 /// Backend + weights. Owned by the engine thread; `Cleaner` borrows it.
 pub struct LlmModel {
@@ -79,18 +98,19 @@ impl<'m> Cleaner<'m> {
         Ok(())
     }
 
-    /// Greedy generation after the cached prefix. Returns (text, truncated).
-    fn generate(&mut self, raw: &str) -> Result<(String, bool), String> {
+    /// Greedy generation after the cached prefix, until the model ends its turn, the token budget
+    /// runs out or `deadline` passes (checked before every token).
+    fn generate(&mut self, raw: &str, deadline: Option<Instant>) -> Result<(String, Stop), String> {
         let model = self.model;
         self.ctx
             .clear_kv_cache_seq(Some(0), Some(self.prefix_len as u32), None)
             .map_err(|e| format!("kv cache: {e}"))?;
         let user = format!("<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n", wrap_transcript(raw));
         let toks = model.vocab().tokenize(user.as_bytes(), false, true);
-        let max_tokens = 512.max(2 * model.vocab().tokenize(raw.as_bytes(), false, false).len() + 64) as i32;
+        let max_tokens = max_new_tokens(model.vocab().tokenize(raw.as_bytes(), false, false).len()) as i32;
         let mut n_cur = self.prefix_len + toks.len() as i32;
         if n_cur + 8 >= N_CTX as i32 {
-            return Ok((String::new(), true));
+            return Ok((String::new(), Stop::Tokens));
         }
         self.batch.clear();
         let last = toks.len() - 1;
@@ -100,11 +120,15 @@ impl<'m> Cleaner<'m> {
         self.ctx.decode(&mut self.batch).map_err(|e| format!("decode: {e}"))?;
         let mut sampler = LlamaSampler::greedy();
         let mut out: Vec<u8> = Vec::new();
+        let text = |out: &[u8]| String::from_utf8_lossy(out).into_owned();
         for _ in 0..max_tokens {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                return Ok((text(&out), Stop::Time));
+            }
             let token = sampler.sample(&self.ctx, self.batch.n_tokens() - 1);
             sampler.accept(token);
             if model.vocab().is_eog(token) {
-                return Ok((String::from_utf8_lossy(&out).into_owned(), false));
+                return Ok((text(&out), Stop::Done));
             }
             out.extend(model.vocab().token_to_piece(token, true, None));
             if n_cur + 1 >= N_CTX as i32 {
@@ -115,19 +139,26 @@ impl<'m> Cleaner<'m> {
             n_cur += 1;
             self.ctx.decode(&mut self.batch).map_err(|e| format!("decode: {e}"))?;
         }
-        Ok((String::from_utf8_lossy(&out).into_owned(), true))
+        Ok((text(&out), Stop::Tokens))
     }
 
     /// Port of `Cleaner.clean`: corrections before, validate, fall back to the corrected raw text
-    /// when the output is implausible, corrections after.
+    /// when the output is implausible, corrections after. No time limit.
     pub fn clean(&mut self, raw: &str) -> Result<Cleaned, String> {
-        let t = std::time::Instant::now();
+        self.clean_by(raw, None)
+    }
+
+    /// `clean` with a deadline: past it, the corrected raw text comes back with fallback "slow".
+    pub fn clean_by(&mut self, raw: &str, deadline: Option<Instant>) -> Result<Cleaned, String> {
+        let t = Instant::now();
         let raw = apply_corrections(raw, &self.corrections);
-        let (out, truncated) = self.generate(&raw)?;
+        let (out, stop) = self.generate(&raw, deadline)?;
         let ms = || t.elapsed().as_millis() as u32;
         let text = sanitize(&out);
-        if truncated {
-            return Ok(Cleaned { text: raw, fallback: Some("truncated".into()), ms: ms() });
+        match stop {
+            Stop::Done => {}
+            Stop::Tokens => return Ok(Cleaned { text: raw, fallback: Some("truncated".into()), ms: ms() }),
+            Stop::Time => return Ok(Cleaned { text: raw, fallback: Some("slow".into()), ms: ms() }),
         }
         let reason = implausible(&raw, &text);
         if reason == Some("empty") && is_filler_only(&raw) {
@@ -137,5 +168,18 @@ impl<'m> Cleaner<'m> {
             return Ok(Cleaned { text: raw, fallback: Some(r.into()), ms: ms() });
         }
         Ok(Cleaned { text: apply_corrections(&text, &self.corrections), fallback: None, ms: ms() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::max_new_tokens;
+
+    #[test]
+    fn token_budget_follows_the_input() {
+        // "Yeah." no longer gets 512 tokens to loop in.
+        assert_eq!(max_new_tokens(2), 68);
+        assert_eq!(max_new_tokens(100), 264);
+        assert!(max_new_tokens(0) > 0);
     }
 }

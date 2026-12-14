@@ -1,9 +1,11 @@
 //! The engine thread: owns the ASR session and the LLM context (neither is Send) and serves
 //! `EngineMsg` requests one at a time. The shell talks to it only through `EngineHandle`.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use similar::{capture_diff_slices, Algorithm, DiffOp};
@@ -29,8 +31,72 @@ pub struct Outcome { pub raw: String, pub text: String, pub fallback: Option<Str
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct LearnResult { pub corrections: Vec<String>, pub terms: Vec<String> }
 
+/// What a dictation is known to have said once speech recognition is done, before cleanup.
+#[derive(Clone, Debug, Default)]
+pub struct Heard {
+    pub raw: String,
+    /// `raw` with the correction pairs and sound-alike names applied: what is pasted if cleanup
+    /// does not answer in time.
+    pub text: String,
+    pub asr_ms: u32,
+    /// How long cleanup is allowed for this dictation (see `clean_budget`).
+    pub budget_ms: u32,
+    pub changes: Vec<Change>,
+}
+
+/// The two answers to `EngineMsg::Dictate`, in this order: `Heard` (skipped when nothing was
+/// heard or recognition failed), then `Done`.
+#[derive(Debug)]
+pub enum DictationReply {
+    Heard(Heard),
+    Done(Result<Outcome, String>),
+}
+
+/// Where the engine sends a dictation's answers. Dropping it without `done` (the engine thread
+/// ended, or was replaced while it held the job) answers `Done(Err("engine stopped"))`, so the
+/// caller always hears back.
+pub struct Replier {
+    send: Box<dyn FnMut(DictationReply) + Send>,
+    finished: bool,
+}
+
+impl Replier {
+    pub fn new(send: impl FnMut(DictationReply) + Send + 'static) -> Replier {
+        Replier { send: Box::new(send), finished: false }
+    }
+    fn heard(&mut self, heard: Heard) {
+        (self.send)(DictationReply::Heard(heard));
+    }
+    fn done(mut self, result: Result<Outcome, String>) {
+        self.finished = true;
+        (self.send)(DictationReply::Done(result));
+    }
+}
+
+impl Drop for Replier {
+    fn drop(&mut self) {
+        if !self.finished {
+            (self.send)(DictationReply::Done(Err("engine stopped".into())));
+        }
+    }
+}
+
+/// Time allowed for cleanup: three times the median of recent cleanups, at least 2.5 s and at most
+/// 6 s. Past it the corrected raw transcript is pasted (fallback "slow").
+pub fn clean_budget(recent_ms: &[u32]) -> Duration {
+    let mut v = recent_ms.to_vec();
+    v.sort_unstable();
+    let median = v.get(v.len() / 2).copied().unwrap_or(0) as u64;
+    Duration::from_millis((3 * median).clamp(2500, 6000))
+}
+
+const RECENT_CLEANS: usize = 20;
+
 pub enum EngineMsg {
     Transcribe { job: Job, reply: oneshot::Sender<Result<Outcome, String>> },
+    /// A dictation from the state loop: like `Transcribe`, but the transcript is reported as soon
+    /// as it is heard and cleanup runs against a deadline (`clean_budget`).
+    Dictate { job: Job, reply: Replier },
     /// The text half of `Transcribe`: corrections, cleanup and corrections again, no audio.
     CleanText { text: String, reply: oneshot::Sender<Result<Outcome, String>> },
     /// Learns pairs and terms, appends them to the files, rebuilds the prompt prefix and records a
@@ -52,43 +118,138 @@ pub enum EngineMsg {
 #[derive(Clone, Debug)]
 pub enum EngineEvent { Asr(ModelStatus), Llm(ModelStatus) }
 
+/// At most this many engine restarts within `RESTART_WINDOW`; after that the engine is reported
+/// failed instead of reloading 3 GB of models in a loop.
+const MAX_RESTARTS: usize = 3;
+const RESTART_WINDOW: Duration = Duration::from_secs(600);
+
+/// Restart rate limit: remembers recent restarts.
+#[derive(Default)]
+struct Restarts(VecDeque<Instant>);
+
+impl Restarts {
+    fn allow(&mut self, now: Instant) -> bool {
+        while self.0.front().is_some_and(|t| now.saturating_duration_since(*t) >= RESTART_WINDOW) {
+            self.0.pop_front();
+        }
+        if self.0.len() >= MAX_RESTARTS {
+            return false;
+        }
+        self.0.push_back(now);
+        true
+    }
+}
+
+/// Since when the current engine thread has been working on a dictation (None when idle or busy
+/// with something else, such as loading models or an eval run).
+type Busy = Arc<Mutex<Option<Instant>>>;
+
+struct Current {
+    tx: Sender<EngineMsg>,
+    busy: Busy,
+}
+
+struct Inner {
+    current: Mutex<Current>,
+    data_dir: PathBuf,
+    /// The latest settings the engine was given, for a restart.
+    settings: Mutex<Settings>,
+    status_tx: Sender<EngineEvent>,
+    restarts: Mutex<Restarts>,
+}
+
 #[derive(Clone)]
-pub struct EngineHandle { pub tx: Sender<EngineMsg> }
+pub struct EngineHandle {
+    inner: Arc<Inner>,
+}
 
 impl EngineHandle {
     pub fn send(&self, msg: EngineMsg) {
-        let _ = self.tx.send(msg);
+        if let Ok(mut s) = self.inner.settings.lock() {
+            match &msg {
+                EngineMsg::SetSettings(new) => *s = new.clone(),
+                EngineMsg::SetLanguage(lang) => s.language = lang.clone(),
+                EngineMsg::SetStyle(style) => s.transcript_style = *style,
+                _ => {}
+            }
+        }
+        let tx = match self.inner.current.lock() {
+            Ok(c) => c.tx.clone(),
+            Err(_) => return,
+        };
+        let _ = tx.send(msg);
+    }
+
+    /// How long the engine has been on the dictation it is working on now (None when it is not
+    /// working on one). A dictation takes well under ten seconds, so a long time means a hang.
+    pub fn busy_for(&self) -> Option<Duration> {
+        let busy = self.inner.current.lock().ok()?.busy.clone();
+        let since = (*busy.lock().ok()?)?;
+        Some(since.elapsed())
+    }
+
+    /// Replaces the engine thread with a fresh one that loads the models again. The old thread
+    /// cannot be stopped; its channel is dropped, so it frees its models and ends as soon as it
+    /// returns from whatever it is stuck in. Refused (and the models reported failed) after
+    /// `MAX_RESTARTS` within ten minutes.
+    pub fn restart(&self) -> Result<(), String> {
+        let allowed = self.inner.restarts.lock().map(|mut r| r.allow(Instant::now())).unwrap_or(false);
+        if !allowed {
+            let msg = "speech engine stopped responding; quit and reopen Dixi".to_string();
+            let _ = self.inner.status_tx.send(EngineEvent::Asr(ModelStatus::Failed(msg.clone())));
+            return Err(msg);
+        }
+        let settings = self.inner.settings.lock().map(|s| s.clone()).map_err(|_| "engine settings lock".to_string())?;
+        let next = spawn(self.inner.data_dir.clone(), settings, self.inner.status_tx.clone());
+        let mut cur = self.inner.current.lock().map_err(|_| "engine lock".to_string())?;
+        *cur = next;
+        log::warn!("engine: restarted (it stopped answering)");
+        Ok(())
     }
 
     /// Blocking convenience for callers outside async code.
     pub fn transcribe(&self, job: Job) -> Result<Outcome, String> {
         let (reply, rx) = oneshot::channel();
-        self.tx.send(EngineMsg::Transcribe { job, reply }).map_err(|_| "engine stopped".to_string())?;
+        self.send(EngineMsg::Transcribe { job, reply });
+        rx.recv().map_err(|_| "engine stopped".to_string())?
+    }
+
+    pub fn clean_text(&self, text: String) -> Result<Outcome, String> {
+        let (reply, rx) = oneshot::channel();
+        self.send(EngineMsg::CleanText { text, reply });
         rx.recv().map_err(|_| "engine stopped".to_string())?
     }
 
     /// Blocks until the models are freed (or the engine is already gone).
-    pub fn clean_text(&self, text: String) -> Result<Outcome, String> {
-        let (reply, rx) = oneshot::channel();
-        self.tx.send(EngineMsg::CleanText { text, reply }).map_err(|_| "engine stopped".to_string())?;
-        rx.recv().map_err(|_| "engine stopped".to_string())?
-    }
-
     pub fn shutdown(&self) {
         let (reply, rx) = oneshot::channel();
-        if self.tx.send(EngineMsg::Shutdown { reply }).is_ok() {
-            let _ = rx.recv();
-        }
+        self.send(EngineMsg::Shutdown { reply });
+        let _ = rx.recv();
     }
 }
 
-pub fn start_engine(data_dir: PathBuf, settings: Settings, status_tx: Sender<EngineEvent>) -> EngineHandle {
+fn spawn(data_dir: PathBuf, settings: Settings, status_tx: Sender<EngineEvent>) -> Current {
     let (tx, rx) = channel::<EngineMsg>();
+    let busy: Busy = Arc::new(Mutex::new(None));
+    let b = busy.clone();
     std::thread::Builder::new()
         .name("engine".into())
-        .spawn(move || Engine::new(data_dir, settings, status_tx).serve(rx))
+        .spawn(move || Engine::new(data_dir, settings, status_tx, b).serve(rx))
         .expect("spawn engine thread");
-    EngineHandle { tx }
+    Current { tx, busy }
+}
+
+pub fn start_engine(data_dir: PathBuf, settings: Settings, status_tx: Sender<EngineEvent>) -> EngineHandle {
+    let current = spawn(data_dir.clone(), settings.clone(), status_tx.clone());
+    EngineHandle {
+        inner: Arc::new(Inner {
+            current: Mutex::new(current),
+            data_dir,
+            settings: Mutex::new(settings),
+            status_tx,
+            restarts: Mutex::new(Restarts::default()),
+        }),
+    }
 }
 
 struct Engine {
@@ -105,10 +266,13 @@ struct Engine {
     corrections: Vec<(String, String)>,
     /// The system word list, lower-cased, for the sound-alike pass; None where there is none.
     common_words: Option<HashSet<String>>,
+    /// Recent cleanup times (ms), for `clean_budget`.
+    recent_cleans: VecDeque<u32>,
+    busy: Busy,
 }
 
 impl Engine {
-    fn new(data_dir: PathBuf, settings: Settings, status_tx: Sender<EngineEvent>) -> Engine {
+    fn new(data_dir: PathBuf, settings: Settings, status_tx: Sender<EngineEvent>, busy: Busy) -> Engine {
         let mut e = Engine {
             store: Store::new(data_dir),
             settings,
@@ -121,6 +285,8 @@ impl Engine {
             dictionary: Vec::new(),
             corrections: Vec::new(),
             common_words: load_common_words(),
+            recent_cleans: VecDeque::new(),
+            busy,
         };
         e.load_missing();
         e
@@ -209,11 +375,20 @@ impl Engine {
         for msg in rx {
             match msg {
                 EngineMsg::Transcribe { job, reply } => {
+                    self.set_busy(true);
                     let _ = reply.send(self.transcribe(&job));
+                    self.set_busy(false);
+                }
+                EngineMsg::Dictate { job, reply } => {
+                    self.set_busy(true);
+                    self.dictate(&job, reply);
+                    self.set_busy(false);
                 }
                 EngineMsg::CleanText { text, reply } => {
+                    self.set_busy(true);
                     let mut out = Outcome { raw: text.clone(), ..Default::default() };
-                    let _ = reply.send(self.finish_text(&text, false, &mut out).map(|()| out));
+                    let _ = reply.send(self.finish_text(&text, false, None, &mut out).map(|()| out));
+                    self.set_busy(false);
                 }
                 EngineMsg::Learn { pasted, corrected, reply } => {
                     let _ = reply.send(self.learn(&pasted, &corrected));
@@ -254,7 +429,18 @@ impl Engine {
         }
     }
 
-    fn transcribe(&mut self, job: &Job) -> Result<Outcome, String> {
+    fn set_busy(&self, on: bool) {
+        if let Ok(mut b) = self.busy.lock() {
+            *b = on.then(Instant::now);
+        }
+    }
+
+    fn budget(&self) -> Duration {
+        clean_budget(&self.recent_cleans.iter().copied().collect::<Vec<_>>())
+    }
+
+    /// Speech recognition only: the raw transcript and its time.
+    fn hear(&mut self, job: &Job) -> Result<(String, u32), String> {
         let Some(asr) = self.asr.as_mut() else {
             return Err(match &self.asr_error {
                 Some(e) => format!("speech model failed to load: {e}"),
@@ -262,13 +448,35 @@ impl Engine {
             });
         };
         let heard = asr.transcribe(&job.pcm16k, self.settings.transcript_style, &self.settings.language)?;
-        let raw = heard.text;
-        let mut out = Outcome { raw: raw.clone(), asr_ms: heard.ms, ..Default::default() };
+        Ok((heard.text, heard.ms))
+    }
+
+    fn transcribe(&mut self, job: &Job) -> Result<Outcome, String> {
+        let (raw, asr_ms) = self.hear(job)?;
+        let mut out = Outcome { raw: raw.clone(), asr_ms, ..Default::default() };
         if raw.is_empty() {
             return Ok(out);
         }
-        self.finish_text(&raw, job.raw_only, &mut out)?;
+        let deadline = Instant::now() + self.budget();
+        self.finish_text(&raw, job.raw_only, Some(deadline), &mut out)?;
         Ok(out)
+    }
+
+    fn dictate(&mut self, job: &Job, mut reply: Replier) {
+        let (raw, asr_ms) = match self.hear(job) {
+            Ok(h) => h,
+            Err(e) => return reply.done(Err(e)),
+        };
+        let mut out = Outcome { raw: raw.clone(), asr_ms, ..Default::default() };
+        if raw.is_empty() {
+            return reply.done(Ok(out));
+        }
+        let budget = self.budget();
+        let fixed = self.fix_names(&raw);
+        let changes = diff_changes(&raw, &fixed, &self.corrections, &self.dictionary);
+        reply.heard(Heard { raw: raw.clone(), text: fixed, asr_ms, budget_ms: budget.as_millis() as u32, changes });
+        let result = self.finish_text(&raw, job.raw_only, Some(Instant::now() + budget), &mut out).map(|()| out);
+        reply.done(result);
     }
 
     /// Correction pairs and sound-alike names, applied to what was heard before the cleanup model
@@ -281,13 +489,19 @@ impl Engine {
         }
     }
 
-    fn finish_text(&mut self, raw: &str, raw_only: bool, out: &mut Outcome) -> Result<(), String> {
+    fn finish_text(&mut self, raw: &str, raw_only: bool, deadline: Option<Instant>, out: &mut Outcome) -> Result<(), String> {
         let fixed = self.fix_names(raw);
         out.text = fixed.clone();
         if !raw_only && self.settings.cleanup {
             match self.cleaner.as_mut() {
-                Some(c) => match c.clean(&fixed) {
+                Some(c) => match c.clean_by(&fixed, deadline) {
                     Ok(cleaned) => {
+                        if cleaned.fallback.is_none() {
+                            if self.recent_cleans.len() >= RECENT_CLEANS {
+                                self.recent_cleans.pop_front();
+                            }
+                            self.recent_cleans.push_back(cleaned.ms);
+                        }
                         out.fallback = cleaned.fallback;
                         out.clean_ms = cleaned.ms;
                         out.text = cleaned.text;
@@ -401,6 +615,47 @@ pub fn diff_changes(raw: &str, text: &str, corrections: &[(String, String)], dic
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn budget_is_three_medians_within_bounds() {
+        assert_eq!(clean_budget(&[]), Duration::from_millis(2500));
+        assert_eq!(clean_budget(&[150, 169, 200]), Duration::from_millis(2500));
+        assert_eq!(clean_budget(&[900, 1000, 1100]), Duration::from_millis(3000));
+        assert_eq!(clean_budget(&[5000, 5000, 5000]), Duration::from_millis(6000));
+    }
+
+    #[test]
+    fn restarts_are_rate_limited() {
+        let mut r = Restarts::default();
+        let t0 = Instant::now();
+        assert!(r.allow(t0));
+        assert!(r.allow(t0 + Duration::from_secs(60)));
+        assert!(r.allow(t0 + Duration::from_secs(120)));
+        assert!(!r.allow(t0 + Duration::from_secs(180)));
+        // Ten minutes after the first, one slot is free again.
+        assert!(r.allow(t0 + Duration::from_secs(600)));
+        assert!(!r.allow(t0 + Duration::from_secs(601)));
+    }
+
+    #[test]
+    fn replier_always_answers() {
+        let (tx, rx) = channel();
+        let r = Replier::new(move |m| {
+            let _ = tx.send(format!("{m:?}"));
+        });
+        drop(r); // the engine went away holding the job
+        assert!(rx.recv().unwrap().contains("engine stopped"));
+
+        let (tx, rx) = channel();
+        let mut r = Replier::new(move |m| {
+            let _ = tx.send(m);
+        });
+        r.heard(Heard { raw: "hi".into(), text: "hi".into(), ..Default::default() });
+        r.done(Ok(Outcome::default()));
+        assert!(matches!(rx.recv().unwrap(), DictationReply::Heard(_)));
+        assert!(matches!(rx.recv().unwrap(), DictationReply::Done(Ok(_))));
+        assert!(rx.try_recv().is_err(), "no second Done from the drop");
+    }
 
     #[test]
     fn changes_are_classified() {

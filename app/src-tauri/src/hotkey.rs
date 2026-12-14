@@ -275,9 +275,26 @@ impl HotkeyHandle {
 
 /// Start the process-wide listener. Call once: rdev has no stop API and a second tap is not
 /// supported. Errors from rdev (no permission) are logged to stderr; the thread then ends.
+///
+/// The tap callback only updates the key machine and sends: macOS switches off a tap whose
+/// callback is slow, so the log lines it produces go to a separate `hotkey-log` thread instead of
+/// being written to disk from inside the callback. The vendored rdev switches a disabled tap back
+/// on; each time it did is logged with the next key event.
 pub fn start_hotkey_listener(initial: Hotkey, tx: Sender<KeyEvent>) -> HotkeyHandle {
     let shared = Arc::new(Mutex::new(Shared { machine: Machine::new(&initial), reply: None }));
     let handle = HotkeyHandle { shared: shared.clone() };
+    let (log_tx, log_rx) = std::sync::mpsc::channel::<String>();
+    std::thread::Builder::new()
+        .name("hotkey-log".into())
+        .spawn(move || {
+            for line in log_rx {
+                log::info!("{line}");
+            }
+        })
+        .expect("spawn hotkey log thread");
+    // Test hook: DIXI_TAP_STALL_MS=1500 makes the first hotkey event stall the callback that long,
+    // which gets the tap disabled by timeout, to check it comes back (scripts/hotkey-stress.py stall).
+    let stall_ms: u64 = std::env::var("DIXI_TAP_STALL_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     std::thread::Builder::new()
         .name("hotkey".into())
         .spawn(move || loop {
@@ -303,28 +320,40 @@ pub fn start_hotkey_listener(initial: Hotkey, tx: Sender<KeyEvent>) -> HotkeyHan
             }
             let shared = shared.clone();
             let tx = tx.clone();
+            let log_tx = log_tx.clone();
+            let mut reenabled = rdev::tap_reenabled_count();
+            let mut stall = stall_ms;
             let cb = move |event: rdev::Event| {
                 let (key, down) = match event.event_type {
                     EventType::KeyPress(k) => (k, true),
                     EventType::KeyRelease(k) => (k, false),
                     _ => return,
                 };
-                let mut s = shared.lock().unwrap();
+                let now = rdev::tap_reenabled_count();
+                if now != reenabled {
+                    let _ = log_tx.send(format!("hotkey: the system disabled the key tap; switched it back on ({now} so far)"));
+                    reenabled = now;
+                }
+                let Ok(mut s) = shared.lock() else { return };
                 let watched = s.machine.watched.is_some_and(|w| w.main == key || mod_bit(key) & w.mods != 0);
                 let fed = s.machine.feed(key, down);
-                if watched {
-                    // One line per hotkey edge, so a missed press can be traced from the log.
-                    log::info!("hotkey: {key:?} {} -> {fed:?}", if down { "down" } else { "up" });
-                }
-                match fed {
+                match &fed {
                     Fed::Nothing => {}
                     Fed::Event(e) => {
-                        let _ = tx.send(e);
+                        let _ = tx.send(*e);
                     }
                     Fed::Captured(h) => {
                         if let Some(reply) = s.reply.take() {
-                            let _ = reply.send(h);
+                            let _ = reply.send(h.clone());
                         }
+                    }
+                }
+                drop(s);
+                if watched {
+                    // One line per hotkey edge, so a missed press can be traced from the log.
+                    let _ = log_tx.send(format!("hotkey: {key:?} {} -> {fed:?}", if down { "down" } else { "up" }));
+                    if stall > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(std::mem::take(&mut stall)));
                     }
                 }
             };
