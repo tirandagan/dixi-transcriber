@@ -1,5 +1,7 @@
 # voice-dictate
 
+<a href="https://github.com/tirandagan/voice-dictate"><img src="./docs/cover.webp" width="600" alt="Voice Dictate: hold fn, speak, release. Talk to Claude Code with local models, no subscription." /></a>
+
 Talk to Claude Code instead of typing. Hold **fn**, speak, let go: your words appear in the terminal,
 cleaned up and ready to send.
 
@@ -13,20 +15,29 @@ cleaned up and ready to send.
   file. Change it and the tool behaves the way you want.
 - **It learns your words.** Names, emails and jargon it gets wrong once, it gets right afterwards.
 
-## Install (Claude Code)
+## Install
 
-```bash
-git clone https://github.com/tirandagan/voice-dictate ~/.claude/skills/voice-dictate
-```
+Open Claude Code (any folder) and say:
 
-Then, in Claude Code, say:
+> Set up voice dictation from https://github.com/tirandagan/voice-dictate
 
-> Set up voice dictation
+That is the whole install. Claude fetches this repo, puts the skill in `~/.claude/skills/voice-dictate`,
+checks what is already on your Mac, installs only what is missing (Hammerspoon, sox, a Python
+environment and about 3.5 GB of models), runs a test, and tells you the two permissions macOS makes
+you grant by hand: Accessibility and Microphone for Hammerspoon. Requires macOS on Apple silicon and
+[Homebrew](https://brew.sh). First install takes a few minutes.
 
-Claude checks what is already on the machine, installs only what is missing (Hammerspoon, sox, a
-Python environment and about 3.5 GB of models), runs a test, and tells you the two permissions macOS
-makes you grant by hand: Accessibility and Microphone for Hammerspoon. Requires macOS on Apple
-silicon and [Homebrew](https://brew.sh). First install takes a few minutes.
+<details>
+<summary>Instructions for Claude (and for installing by hand)</summary>
+
+1. `git clone https://github.com/tirandagan/voice-dictate ~/.claude/skills/voice-dictate`
+   (if the folder exists, `git -C ~/.claude/skills/voice-dictate pull` instead).
+2. Read `~/.claude/skills/voice-dictate/SKILL.md` and follow its workflow: `scripts/banner.sh`,
+   `scripts/doctor.sh`, then `scripts/install.sh` for whatever the doctor reports missing, then
+   `scripts/test.sh`. Relay the manual permission steps to the user.
+3. From the next session on, the skill is registered and "set up voice dictation", "fix my
+   dictation" or "add X to my dictation dictionary" trigger it directly.
+</details>
 
 ## Features
 
