@@ -27,7 +27,8 @@ clean_text=$(printf '%s' "$clean" | sed '$d'); clean_time=$(printf '%s' "$clean"
 if printf '%s' "$clean_text" | grep -qi "login handler"; then pass "cleaned transcription in ${clean_time}s: $clean_text"
 else flunk "cleaned transcription wrong or empty: '$clean_text' (server.log has the error; raw mode still works)"; fi
 
-if [ "$(hs_eval 'return "pong"')" = "pong" ]; then
+hs_up=no; for _ in $(seq 1 20); do [ "$(hs_eval 'return "pong"')" = "pong" ] && hs_up=yes && break; sleep 0.5; done  # a reload takes a few seconds
+if [ "$hs_up" = yes ]; then
   pass "Hammerspoon reachable"
   [ "$(hs_eval 'return VoiceDictate and (VoiceDictate.tap:isEnabled() and "yes" or "no") or "no"')" = "yes" ] && pass "fn listener active" || flunk "dictation module not active in Hammerspoon (🎙 menu > Reload config)"
   if [ "$(hs_eval 'return hs.accessibilityState() and "yes" or "no"')" = "yes" ]; then pass "Accessibility granted"

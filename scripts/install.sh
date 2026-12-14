@@ -15,7 +15,7 @@ LABEL=com.voice-dictate.server
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 PY="$APP/.venv/bin/python"
 UID_NUM=$(id -u)
-UPDATE=0; KEEP_FN=0; CHANGED=0
+UPDATE=0; KEEP_FN=0; CHANGED=0; HS_CHANGED=0
 for a in "$@"; do case "$a" in --update) UPDATE=1;; --keep-fn) KEEP_FN=1;; esac; done
 
 step() { printf '\n## %s\n' "$1"; }
@@ -94,19 +94,23 @@ elif [ "$CHANGED" = 1 ] || ! healthy; then
 else skip "server agent already running"; fi
 printf '   waiting for the server'
 for _ in $(seq 1 180); do curl -sf -m 2 http://127.0.0.1:8765/health >/dev/null && break; printf '.'; sleep 1; done; echo
-curl -sf -m 2 http://127.0.0.1:8765/health >/dev/null && did "server answering on 127.0.0.1:8765" || printf '   ! server not answering yet; check %s/server.log\n' "$APP"
+curl -sf -m 2 http://127.0.0.1:8765/health >/dev/null && skip "server answering on 127.0.0.1:8765" || printf '   ! server not answering yet; check %s/server.log\n' "$APP"
 
 step "Hammerspoon config"
 mkdir -p "$HS_DIR"
-install_file "$ASSETS/voice-dictate.lua" "$HS_DIR/voice-dictate.lua" >/dev/null
+BEFORE=$CHANGED; CHANGED=0; install_file "$ASSETS/voice-dictate.lua" "$HS_DIR/voice-dictate.lua" >/dev/null; HS_CHANGED=$CHANGED; CHANGED=$BEFORE
 INIT="$HS_DIR/init.lua"
-if [ ! -f "$INIT" ]; then printf 'require("voice-dictate")\n' > "$INIT"; did "created init.lua"
+if [ ! -f "$INIT" ]; then printf 'require("voice-dictate")\n' > "$INIT"; did "created init.lua"; HS_CHANGED=1
 elif grep -q 'require("voice-dictate")' "$INIT"; then skip "init.lua already loads voice-dictate"
-else printf '\nrequire("voice-dictate")\n' >> "$INIT"; did "appended require(\"voice-dictate\") to your init.lua"; fi
-if pgrep -xq Hammerspoon; then "$HS" -c 'hs.reload()' >/dev/null 2>&1; did "reloaded Hammerspoon config"
-else open -a Hammerspoon && did "launched Hammerspoon"; fi
-sleep 2
-[ "$("$HS" -c 'return hs.autoLaunch(true) and "yes" or "no"' 2>/dev/null | tail -1)" = "yes" ] && did "Hammerspoon set to launch at login" || printf '   ? could not set launch-at-login (Hammerspoon > Preferences > Launch at login)\n'
+else printf '\nrequire("voice-dictate")\n' >> "$INIT"; did "appended require(\"voice-dictate\") to your init.lua"; HS_CHANGED=1; fi
+hs_wait() { for _ in $(seq 1 30); do [ "$("$HS" -c 'return "pong"' 2>/dev/null | tail -1)" = "pong" ] && return 0; sleep 0.5; done; return 1; }
+module_loaded() { [ "$("$HS" -c 'return VoiceDictate and "yes" or "no"' 2>/dev/null | tail -1)" = "yes" ]; }
+if ! pgrep -xq Hammerspoon; then open -a Hammerspoon && did "launched Hammerspoon"; hs_wait
+elif [ "$HS_CHANGED" = 1 ] || ! module_loaded; then "$HS" -c 'hs.reload()' >/dev/null 2>&1; sleep 1; hs_wait; did "reloaded Hammerspoon config"
+else skip "Hammerspoon already running with the current config"; fi
+if [ "$("$HS" -c 'return hs.autoLaunch() and "yes" or "no"' 2>/dev/null | tail -1)" = "yes" ]; then skip "Hammerspoon launches at login"
+elif [ "$("$HS" -c 'return hs.autoLaunch(true) and "yes" or "no"' 2>/dev/null | tail -1)" = "yes" ]; then did "Hammerspoon set to launch at login"
+else printf '   ? could not set launch-at-login (Hammerspoon > Preferences > Launch at login)\n'; fi
 
 step "macOS fn key"
 if [ "$KEEP_FN" = 1 ]; then skip "left the fn key setting alone (--keep-fn)"
