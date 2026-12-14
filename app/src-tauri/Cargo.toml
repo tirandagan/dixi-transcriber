@@ -43,7 +43,12 @@ enigo = "0.6"
 # (end of [dependencies]: add shared deps ABOVE this line; the sections below are target-specific)
 
 # owner: engine
-transcribe-cpp = "0.6"
+# `shared`: libtranscribe and its own ggml build as shared libraries, so its ggml (1.1.0) never meets
+# llama-cpp-sys-2's statically linked ggml (0.26.0) at link time. build.rs stages the libraries in
+# `native/` for the bundle. The direct sys dependency is only there so build.rs sees
+# DEP_TRANSCRIBE_RUNTIME_DIR; keep its version equal to transcribe-cpp's.
+transcribe-cpp = { version = "0.6", features = ["shared"] }
+transcribe-cpp-sys = { version = "0.6", default-features = false }
 llama-cpp-2 = "0.1.161"
 similar = "2"
 regex = "1"
