@@ -157,12 +157,36 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
 }
 
 /// Rebuilds the menu and updates the title/icon. Safe to call from any thread.
+/// Text and check state of every item: swapping in an identical menu would close it under the
+/// user's cursor (status is refreshed every two seconds while onboarding polls permissions).
+fn menu_signature(menu: &Menu<Wry>) -> String {
+    use tauri::menu::MenuItemKind;
+    let mut sig = String::new();
+    for item in menu.items().unwrap_or_default() {
+        match item {
+            MenuItemKind::MenuItem(i) => sig.push_str(&format!("m:{}:{}|", i.text().unwrap_or_default(), i.is_enabled().unwrap_or(true))),
+            MenuItemKind::Check(i) => sig.push_str(&format!("c:{}:{}|", i.text().unwrap_or_default(), i.is_checked().unwrap_or(false))),
+            MenuItemKind::Submenu(i) => sig.push_str(&format!("s:{}|", i.text().unwrap_or_default())),
+            MenuItemKind::Predefined(_) => sig.push_str("-|"),
+            MenuItemKind::Icon(i) => sig.push_str(&format!("i:{}|", i.text().unwrap_or_default())),
+        }
+    }
+    sig
+}
+
+static LAST_MENU: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
 pub fn refresh(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
     let state = app.state::<SharedState>().state();
     match build_menu(app) {
         Ok(menu) => {
-            let _ = tray.set_menu(Some(menu));
+            let sig = menu_signature(&menu);
+            let mut last = LAST_MENU.lock().unwrap();
+            if *last != sig {
+                *last = sig;
+                let _ = tray.set_menu(Some(menu));
+            }
         }
         Err(e) => log::error!("tray menu: {e}"),
     }
