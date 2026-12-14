@@ -110,3 +110,25 @@ pub fn eval(data_dir: &Path, settings: &Settings) -> i32 {
         }
     }
 }
+
+/// `--clean "<text>"`: run the text through corrections, the cleanup model and corrections again,
+/// exactly as a dictation would after the speech model. For checking the dictionary and pairs.
+pub fn clean(data_dir: &Path, settings: &Settings, text: &str) -> i32 {
+    let run = || -> Result<(), String> {
+        let engine = engine_ready(data_dir, settings)?;
+        let outcome = engine.clean_text(text.to_string())?;
+        println!(
+            "{}",
+            serde_json::json!({ "raw": outcome.raw, "text": outcome.text, "fallback": outcome.fallback, "clean_ms": outcome.clean_ms, "changes": outcome.changes })
+        );
+        engine.shutdown();
+        Ok(())
+    };
+    match run() {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("clean failed: {e}");
+            1
+        }
+    }
+}

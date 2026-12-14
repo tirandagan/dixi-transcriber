@@ -2,7 +2,7 @@
 // (npm run dev, design review) the same API is served by lib/mock.ts.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Api, ModelStatus, PermState } from "./types";
+import type { DictationStateEvent, Api, ModelStatus, PermState } from "./types";
 import { mockApi } from "./mock";
 
 export * from "./types";
@@ -40,7 +40,8 @@ const tauriApi: Api = {
   open_main: (route) => invoke("open_main", { route }),
   quit: () => invoke("quit"),
 
-  onDictationState: on("dictation-state", (p) => p),
+  // Rust names states in lower case ("recording"); the screens compare against "Recording".
+  onDictationState: on("dictation-state", (p: DictationStateEvent) => ({ ...p, state: p.state.charAt(0).toUpperCase() + p.state.slice(1) })),
   onAudioLevel: on("audio-level", (p: { rms: number }) => p.rms),
   onHistoryAdded: on("history-added", (p: { entry: import("./types").HistoryEntry }) => p.entry),
   onLearned: on("learned", (p: { result: import("./types").LearnResult }) => p.result),

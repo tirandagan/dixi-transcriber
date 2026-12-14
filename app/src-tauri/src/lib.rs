@@ -111,6 +111,10 @@ pub fn run() {
         let wav = args.get(i + 1).cloned().unwrap_or_default();
         std::process::exit(cli::selftest(&data_dir, &initial, &wav));
     }
+    if let Some(i) = args.iter().position(|a| a == "--clean") {
+        let text = args.get(i + 1).cloned().unwrap_or_default();
+        std::process::exit(cli::clean(&data_dir, &initial, &text));
+    }
     if args.iter().any(|a| a == "--eval") {
         std::process::exit(cli::eval(&data_dir, &initial));
     }

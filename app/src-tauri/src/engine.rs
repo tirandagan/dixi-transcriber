@@ -10,7 +10,8 @@ use similar::{capture_diff_slices, Algorithm, DiffOp};
 
 use crate::asr::Asr;
 pub use crate::audio::Job;
-use crate::cleanup::{apply_corrections, build_system_prompt, learn_pairs, learn_terms, EvalCase, EVAL_CASES};
+use std::collections::HashSet;
+use crate::cleanup::{apply_corrections, apply_soundalikes, build_system_prompt, dictionary_names, learn_pairs, learn_terms, undo_overreach, EvalCase, EVAL_CASES};
 use crate::llm::{Cleaner, LlmModel};
 use crate::models::{model_path, model_status, ModelKind, ModelStatus};
 use crate::settings::{Settings, Style};
@@ -30,6 +31,8 @@ pub struct LearnResult { pub corrections: Vec<String>, pub terms: Vec<String> }
 
 pub enum EngineMsg {
     Transcribe { job: Job, reply: oneshot::Sender<Result<Outcome, String>> },
+    /// The text half of `Transcribe`: corrections, cleanup and corrections again, no audio.
+    CleanText { text: String, reply: oneshot::Sender<Result<Outcome, String>> },
     /// Learns pairs and terms, appends them to the files, rebuilds the prompt prefix and records a
     /// `mode: "learn"` history entry (the shell should not append one itself).
     Learn { pasted: String, corrected: String, reply: oneshot::Sender<Result<LearnResult, String>> },
@@ -65,6 +68,12 @@ impl EngineHandle {
     }
 
     /// Blocks until the models are freed (or the engine is already gone).
+    pub fn clean_text(&self, text: String) -> Result<Outcome, String> {
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(EngineMsg::CleanText { text, reply }).map_err(|_| "engine stopped".to_string())?;
+        rx.recv().map_err(|_| "engine stopped".to_string())?
+    }
+
     pub fn shutdown(&self) {
         let (reply, rx) = oneshot::channel();
         if self.tx.send(EngineMsg::Shutdown { reply }).is_ok() {
@@ -94,6 +103,8 @@ struct Engine {
     llm_error: Option<String>,
     dictionary: Vec<String>,
     corrections: Vec<(String, String)>,
+    /// The system word list, lower-cased, for the sound-alike pass; None where there is none.
+    common_words: Option<HashSet<String>>,
 }
 
 impl Engine {
@@ -109,6 +120,7 @@ impl Engine {
             llm_error: None,
             dictionary: Vec::new(),
             corrections: Vec::new(),
+            common_words: load_common_words(),
         };
         e.load_missing();
         e
@@ -199,6 +211,10 @@ impl Engine {
                 EngineMsg::Transcribe { job, reply } => {
                     let _ = reply.send(self.transcribe(&job));
                 }
+                EngineMsg::CleanText { text, reply } => {
+                    let mut out = Outcome { raw: text.clone(), ..Default::default() };
+                    let _ = reply.send(self.finish_text(&text, false, &mut out).map(|()| out));
+                }
                 EngineMsg::Learn { pasted, corrected, reply } => {
                     let _ = reply.send(self.learn(&pasted, &corrected));
                 }
@@ -251,23 +267,40 @@ impl Engine {
         if raw.is_empty() {
             return Ok(out);
         }
-        out.text = apply_corrections(&raw, &self.corrections);
-        if !job.raw_only && self.settings.cleanup {
+        self.finish_text(&raw, job.raw_only, &mut out)?;
+        Ok(out)
+    }
+
+    /// Correction pairs and sound-alike names, applied to what was heard before the cleanup model
+    /// sees it and again to what the model wrote (the model is only told about the pairs).
+    fn fix_names(&self, text: &str) -> String {
+        let text = apply_corrections(text, &self.corrections);
+        match &self.common_words {
+            Some(words) => apply_soundalikes(&text, &dictionary_names(&self.dictionary), &|w| words.contains(w)),
+            None => text,
+        }
+    }
+
+    fn finish_text(&mut self, raw: &str, raw_only: bool, out: &mut Outcome) -> Result<(), String> {
+        let fixed = self.fix_names(raw);
+        out.text = fixed.clone();
+        if !raw_only && self.settings.cleanup {
             match self.cleaner.as_mut() {
-                Some(c) => match c.clean(&raw) {
+                Some(c) => match c.clean(&fixed) {
                     Ok(cleaned) => {
-                        out.text = cleaned.text;
                         out.fallback = cleaned.fallback;
                         out.clean_ms = cleaned.ms;
+                        out.text = cleaned.text;
                     }
                     // keep the dictation: paste the (corrected) raw transcript instead
                     Err(e) => out.fallback = Some(format!("error: {e}")),
                 },
                 None => out.fallback = Some("cleanup model not loaded".into()),
             }
+            out.text = self.fix_names(&undo_overreach(&fixed, &out.text, &self.corrections));
         }
-        out.changes = diff_changes(&raw, &out.text, &self.corrections, &self.dictionary);
-        Ok(out)
+        out.changes = diff_changes(raw, &out.text, &self.corrections, &self.dictionary);
+        Ok(())
     }
 
     fn learn(&mut self, pasted: &str, corrected: &str) -> Result<LearnResult, String> {
@@ -324,6 +357,12 @@ fn norm_word(w: &str) -> String {
 
 /// Word-level differences between what was heard and what is pasted, ignoring case and
 /// punctuation-only edits. Cheap: one diff over whitespace tokens.
+/// `/usr/share/dict/words` (macOS, most Linux), lower-cased. Without it the sound-alike pass is off.
+fn load_common_words() -> Option<HashSet<String>> {
+    let text = std::fs::read_to_string("/usr/share/dict/words").ok()?;
+    Some(text.lines().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).collect())
+}
+
 pub fn diff_changes(raw: &str, text: &str, corrections: &[(String, String)], dictionary: &[String]) -> Vec<Change> {
     let a: Vec<&str> = raw.split_whitespace().collect();
     let b: Vec<&str> = text.split_whitespace().collect();

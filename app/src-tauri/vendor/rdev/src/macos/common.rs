@@ -115,7 +115,26 @@ pub unsafe fn convert(
             let code = cg_event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE);
             let code = code.try_into().ok()?;
             let flags = cg_event.get_flags();
-            if flags < LAST_FLAGS {
+            // Pressed or released is read from this key's own bit in the flags, not from whether
+            // the whole flags word grew or shrank: after an app switch macOS can hand the tap a
+            // flags word with other bits changed, and the numeric comparison then reported a real
+            // fn press as a release (Dixi: the first press after switching to a full-screen app
+            // did nothing). The device-specific bits tell left from right.
+            let own_bit: u64 = match code {
+                63 => 0x0080_0000, // fn (kCGEventFlagMaskSecondaryFn)
+                57 => 0x0001_0000, // caps lock
+                56 => 0x0002,      // left shift
+                60 => 0x0004,      // right shift
+                59 => 0x0001,      // left control
+                62 => 0x2000,      // right control
+                58 => 0x0020,      // left option
+                61 => 0x0040,      // right option
+                55 => 0x0008,      // left command
+                54 => 0x0010,      // right command
+                _ => 0,
+            };
+            let pressed = if own_bit != 0 { flags.bits() & own_bit != 0 } else { flags >= LAST_FLAGS };
+            if !pressed {
                 LAST_FLAGS = flags;
                 Some(EventType::KeyRelease(key_from_code(code)))
             } else {

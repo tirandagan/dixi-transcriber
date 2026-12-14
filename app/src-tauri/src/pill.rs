@@ -76,6 +76,7 @@ pub fn init(app: &AppHandle) {
     let _ = win.set_focusable(false);
     let _ = win.set_ignore_cursor_events(true);
     let _ = win.set_visible_on_all_workspaces(true);
+    let _ = win.set_always_on_top(true);
     #[cfg(target_os = "macos")]
     {
         let w = win.clone();
@@ -84,6 +85,10 @@ pub fn init(app: &AppHandle) {
                 let ns: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
                 ns.setHidesOnDeactivate(false);
                 ns.setHasShadow(false);
+                // Show over full-screen apps and on every Space, and stay put during Space changes.
+                use objc2_app_kit::NSWindowCollectionBehavior as B;
+                ns.setCollectionBehavior(B::CanJoinAllSpaces | B::FullScreenAuxiliary | B::Stationary | B::IgnoresCycle);
+                ns.setLevel(25); // NSStatusWindowLevel
             }
         });
     }

@@ -126,7 +126,7 @@ pub fn build_system_prompt(prompt: &str, dictionary: &[String], corrections: &[(
     }
     let pairs = &corrections[corrections.len().saturating_sub(MAX_PAIRS_IN_PROMPT)..];
     if !pairs.is_empty() {
-        out += "\n\nKnown mishearings of this speaker, fix them when they appear: ";
+        out += "\n\nKnown mishearings of this speaker (each pair is exact: replace the left side with the right side as written, never with a longer dictionary entry, and a partial match is not a match): ";
         out += &pairs.iter().map(|(w, r)| format!("\"{w}\" -> \"{r}\"")).collect::<Vec<_>>().join("; ");
     }
     if language == "auto" {
@@ -137,6 +137,95 @@ pub fn build_system_prompt(prompt: &str, dictionary: &[String], corrections: &[(
 
 pub fn wrap_transcript(raw: &str) -> String {
     format!("<transcript>\n{raw}\n</transcript>\n\nOutput only the cleaned transcript.")
+}
+
+// --- names that sound alike ----------------------------------------------------------------------
+
+/// Soundex of a word (ASCII letters only; "" when there are none). A name the speech model spells
+/// differently each time shares one code: Tiran, Turan, Tehran and Tyrone are all T650.
+pub fn soundex(word: &str) -> String {
+    let mut chars = word.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase());
+    let Some(first) = chars.next() else { return String::new() };
+    let code = |c: char| match c {
+        'B' | 'F' | 'P' | 'V' => '1',
+        'C' | 'G' | 'J' | 'K' | 'Q' | 'S' | 'X' | 'Z' => '2',
+        'D' | 'T' => '3',
+        'L' => '4',
+        'M' | 'N' => '5',
+        'R' => '6',
+        _ => '0',
+    };
+    let mut out = String::from(first);
+    let mut last = code(first);
+    for c in chars {
+        let d = code(c);
+        if d != '0' && d != last {
+            out.push(d);
+        }
+        if c != 'H' && c != 'W' {
+            last = d;
+        }
+        if out.len() == 4 {
+            break;
+        }
+    }
+    while out.len() < 4 {
+        out.push('0');
+    }
+    out
+}
+
+/// The dictionary's single-word proper names (capitalized, letters only, 3+ characters).
+pub fn dictionary_names(dictionary: &[String]) -> Vec<String> {
+    dictionary
+        .iter()
+        .filter(|t| t.chars().count() >= 3 && t.chars().all(char::is_alphabetic) && t.chars().next().is_some_and(char::is_uppercase))
+        .cloned()
+        .collect()
+}
+
+/// Rewrites a capitalized word that sounds like exactly one dictionary name, is not itself in the
+/// dictionary and is not a common word (`is_common`, the system word list), to that name. This is
+/// what makes "All roads lead to Tehran" come out as Tiran for a speaker named Tiran without a
+/// correction pair for every spelling the speech model invents; a real word such as Train or
+/// Tyrone is left alone and needs an explicit pair.
+pub fn apply_soundalikes(text: &str, names: &[String], is_common: &dyn Fn(&str) -> bool) -> String {
+    if names.is_empty() {
+        return text.to_string();
+    }
+    let codes: Vec<(String, &String)> = names.iter().map(|n| (soundex(n), n)).collect();
+    WORDS.replace_all(text, |m: &regex::Captures| {
+        let w = &m[0];
+        let mut cs = w.chars();
+        let proper = cs.next().is_some_and(char::is_uppercase) && cs.all(char::is_lowercase) && w.chars().count() >= 3;
+        if !proper || names.iter().any(|n| n.eq_ignore_ascii_case(w)) || is_common(&w.to_lowercase()) {
+            return w.to_string();
+        }
+        let code = soundex(w);
+        let mut hits = codes.iter().filter(|(c, _)| *c == code).map(|(_, n)| n);
+        match (hits.next(), hits.next()) {
+            (Some(n), None) => (*n).clone(),
+            _ => w.to_string(),
+        }
+    })
+    .into_owned()
+}
+
+/// The model is told about the correction pairs and sometimes stretches one: told "Tyrone the Gun"
+/// -> "Tiran Dagan", it writes the full name for a lone "Tyrone". When a pair's multi-word right
+/// side appears in the output although neither it nor the pair's left side was in the input, the
+/// right side is cut back to its first word, which is what was actually heard.
+pub fn undo_overreach(input: &str, output: &str, pairs: &[(String, String)]) -> String {
+    let mut out = output.to_string();
+    let has = |text: &str, phrase: &str| apply_corrections(text, &[(phrase.to_string(), "\u{1}".into())]).contains('\u{1}');
+    for (wrong, right) in pairs {
+        let Some(first) = right.split_whitespace().next() else { continue };
+        if first == right.trim() || has(input, wrong) || has(input, right) || !has(&out, right) {
+            continue;
+        }
+        out = apply_corrections(&out, &[(right.clone(), first.to_string())]);
+    }
+    out
 }
 
 // --- learning from a user's fix -----------------------------------------------------------------
@@ -268,6 +357,42 @@ mod tests {
     }
 
     #[test]
+    fn soundex_codes() {
+        for w in ["Tiran", "Turan", "Tehran", "Tyrone", "TIRAN"] {
+            assert_eq!(soundex(w), "T650", "{w}");
+        }
+        assert_eq!(soundex("Jacqui"), soundex("Jackie"));
+        assert_eq!(soundex("Robert"), "R163");
+        assert_eq!(soundex("Tymczak"), "T522");
+        assert_eq!(soundex("123"), "");
+    }
+
+    #[test]
+    fn soundalikes_fix_unknown_proper_names_only() {
+        let names = dictionary_names(&["Tiran".into(), "Tiran Dagan".into(), "Dagan".into(), "tiran@x.com".into(), "Jacqui".into()]);
+        assert_eq!(names, vec!["Tiran", "Dagan", "Jacqui"]);
+        let common = |w: &str| ["train", "tyrone", "the", "all", "roads", "lead", "to", "my", "name", "is"].contains(&w);
+        assert_eq!(apply_soundalikes("All roads lead to Tehran.", &names, &common), "All roads lead to Tiran.");
+        assert_eq!(apply_soundalikes("My name is Turan, said Jackie.", &names, &common), "My name is Tiran, said Jacqui.");
+        // A real word, a dictionary word, a lowercase word and a shouted word are left alone.
+        assert_eq!(apply_soundalikes("Train to Tyrone with Tiran; turan TURAN", &names, &common), "Train to Tyrone with Tiran; turan TURAN");
+        // Two names with one code: ambiguous, left alone.
+        let two = vec!["Tiran".into(), "Toren".into()];
+        assert_eq!(apply_soundalikes("Hi Tehran", &two, &common), "Hi Tehran");
+    }
+
+    #[test]
+    fn overreach_is_cut_back_to_the_heard_word() {
+        let pairs = vec![("Tyrone the Gun".to_string(), "Tiran Dagan".to_string()), ("Okay".to_string(), "Ok".to_string())];
+        assert_eq!(undo_overreach("Let's give a hand to Tyrone.", "Let's give a hand to Tiran Dagan.", &pairs), "Let's give a hand to Tiran.");
+        // The full pair was heard: the full name stands.
+        assert_eq!(undo_overreach("Tiran Dagan is here.", "Tiran Dagan is here.", &pairs), "Tiran Dagan is here.");
+        assert_eq!(undo_overreach("Tyrone the Gun is here.", "Tiran Dagan is here.", &pairs), "Tiran Dagan is here.");
+        // The speaker said the full name without any pair matching: untouched.
+        assert_eq!(undo_overreach("Call Tiran Dagan now.", "Call Tiran Dagan now.", &pairs), "Call Tiran Dagan now.");
+    }
+
+    #[test]
     fn corrections_whole_word_case_insensitive_any_spacing() {
         let pairs = vec![p("Tyrone the Gun", "Tiran Dagan"), p("Okay", "Ok")];
         assert_eq!(apply_corrections("ask tyrone  the\ngun okay?", &pairs), "ask Tiran Dagan Ok?");
@@ -304,7 +429,7 @@ mod tests {
         assert_eq!(
             s,
             "RULES\n\nCustom dictionary (use these exact spellings when they appear in the text): Claude, Tiran\n\n\
-             Known mishearings of this speaker, fix them when they appear: \"x\" -> \"y\"\n\n\
+             Known mishearings of this speaker (each pair is exact: replace the left side with the right side as written, never with a longer dictionary entry, and a partial match is not a match): \"x\" -> \"y\"\n\n\
              Write the output in the same language as the transcript."
         );
         assert_eq!(build_system_prompt("R", &[], &[], "en"), "R");
