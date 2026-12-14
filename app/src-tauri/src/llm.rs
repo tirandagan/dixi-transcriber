@@ -21,6 +21,7 @@ use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::LlamaToken;
 
 use crate::cleanup::{apply_corrections, implausible, is_filler_only, sanitize, wrap_transcript};
+use crate::engine::{Backend, Placement};
 
 /// The largest context ever allocated (the size every dictation used to get).
 pub const MAX_CTX: u32 = 4096;
@@ -88,11 +89,43 @@ pub struct LlmModel {
     model: LlamaModel,
 }
 
+/// Layers to offload: all of them on a GPU backend (Qwen3-4B has 36; more is clamped), none on the
+/// processor.
+pub fn n_gpu_layers(on: Backend) -> u32 {
+    match on {
+        Backend::Cpu => 0,
+        Backend::Metal | Backend::Cuda | Backend::Vulkan => 1000,
+    }
+}
+
 impl LlmModel {
+    /// The weights on this build's GPU (or the processor in a CPU build).
     pub fn load(path: &Path) -> Result<LlmModel, String> {
-        let params = LlamaModelParams::default().with_n_gpu_layers(1000);
-        let model = LlamaModel::load_from_file(backend()?, path, &params).map_err(|e| format!("LLM model: {e}"))?;
-        Ok(LlmModel { model })
+        LlmModel::load_on(path, Backend::built().unwrap_or(Backend::Cpu)).map(|(m, _)| m)
+    }
+
+    /// The weights on `on`, and where they actually went: a GPU build whose GPU did not register a
+    /// device (no driver, no card) loads on the processor without an error, and that is reported.
+    pub fn load_on(path: &Path, on: Backend) -> Result<(LlmModel, Placement), String> {
+        let be = backend()?;
+        let params = LlamaModelParams::default().with_n_gpu_layers(n_gpu_layers(on));
+        let model = LlamaModel::load_from_file(be, path, &params).map_err(|e| format!("LLM model: {e}"))?;
+        Ok((LlmModel { model }, placement(on)))
+    }
+}
+
+/// Where llama put the weights when `on` was asked for: the first GPU device ggml registered, or the
+/// processor (with the reason when a GPU was asked for).
+fn placement(on: Backend) -> Placement {
+    use llama_cpp_2::{list_llama_ggml_backend_devices, LlamaBackendDeviceType as T};
+    let devices = list_llama_ggml_backend_devices();
+    let cpu = || devices.iter().find(|d| d.device_type == T::Cpu).map_or("CPU".to_string(), |d| d.description.clone());
+    if on == Backend::Cpu {
+        return Placement { backend: Backend::Cpu, device: cpu(), fallback: None };
+    }
+    match devices.iter().find(|d| matches!(d.device_type, T::Gpu | T::IntegratedGpu)) {
+        Some(d) => Placement { backend: on, device: d.description.clone(), fallback: None },
+        None => Placement { backend: Backend::Cpu, device: cpu(), fallback: Some(format!("no {} device found", on.label())) },
     }
 }
 
@@ -302,12 +335,20 @@ impl Llm {
     }
 
     pub fn load_with(path: &Path, system_prompt: &str, corrections: Vec<(String, String)>, policy: CtxPolicy) -> Result<Llm, String> {
-        let model = Box::new(LlmModel::load(path)?);
+        Llm::load_on(path, system_prompt, corrections, policy, Backend::built().unwrap_or(Backend::Cpu)).map(|(l, _)| l)
+    }
+
+    /// Weights, context and cached prefix on `on`. Building the context and decoding the prefix is
+    /// the first real work on the device, so a GPU that cannot hold the model fails here, not on the
+    /// first dictation.
+    pub fn load_on(path: &Path, system_prompt: &str, corrections: Vec<(String, String)>, policy: CtxPolicy, on: Backend) -> Result<(Llm, Placement), String> {
+        let (model, placement) = LlmModel::load_on(path, on)?;
+        let model = Box::new(model);
         // SAFETY: the box gives the weights a stable address that moving `Llm` does not change, and
         // field order drops `cleaner` (the sole borrower) before `model`.
         let weights: &'static LlmModel = unsafe { &*(model.as_ref() as *const LlmModel) };
         let cleaner = Cleaner::with_policy(weights, system_prompt, corrections, policy)?;
-        Ok(Llm { cleaner, _model: model })
+        Ok((Llm { cleaner, _model: model }, placement))
     }
 
     /// One throwaway cleanup: the first Metal run compiles shaders, so pay that now.
@@ -339,6 +380,14 @@ impl Llm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_layer_goes_to_a_gpu_and_none_to_the_processor() {
+        assert_eq!(n_gpu_layers(Backend::Cpu), 0);
+        for gpu in [Backend::Metal, Backend::Cuda, Backend::Vulkan] {
+            assert!(n_gpu_layers(gpu) >= 37, "{gpu:?} keeps a layer on the processor");
+        }
+    }
 
     #[test]
     fn token_budget_follows_the_input() {

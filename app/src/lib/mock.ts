@@ -2,7 +2,7 @@
 // In-memory only; reload the page to reset. `window.__mock` exposes a few triggers for review.
 import type {
   Api, Change, DictationStateEvent, EvalCase, HistoryEntry, Hotkey, LearnResult, ModelProgress,
-  ModelStatus, Outcome, Permissions, PillNote, Settings, Status,
+  BackendReport, ModelStatus, Outcome, Permissions, PillNote, Settings, Status,
 } from "./types";
 import { hotkeyLabel } from "./hotkey";
 import seed from "./mock-history.json";
@@ -60,8 +60,15 @@ let kept: [string, string][] = [];
 const fresh = params.has("fresh");
 let settings: Settings = {
   hotkey: { key: "fn", modifiers: [], label: "fn" }, mode: "Hold", cues: true, quiet_others: true, language: "en", cleanup: true, transcript_style: "Clean",
-  paste: true, pill: true, autostart: true, onboarded: !fresh, memory: "Ready",
+  paste: true, pill: true, autostart: true, onboarded: !fresh, memory: "Ready", gpu: "Auto",
 };
+// `?gpu` previews a CUDA build: the Settings switch and an NVIDIA readout.
+const gpuBuild = params.has("gpu");
+function backend(): BackendReport | null {
+  if (asr !== "Loaded" && llm !== "Loaded" && llm !== "Present") return null;
+  if (gpuBuild && settings.gpu === "Off") return { backend: "Cpu", device: "AMD Ryzen 7 7840U", detail: "GPU turned off in Settings" };
+  return gpuBuild ? { backend: "Cuda", device: "NVIDIA GeForce RTX 4070", detail: null } : { backend: "Metal", device: "Apple M4 Pro", detail: null };
+}
 const GB = 1024 ** 3;
 const SIZES = { Asr: 528 * 1024 ** 2, Llm: 2.5 * GB };
 let asr: ModelStatus = fresh ? "Missing" : "Loaded";
@@ -78,7 +85,7 @@ function copyKey(h: Hotkey): Hotkey {
 }
 
 function status(): Status {
-  return { state: dictState, asr, llm, permissions: { ...perms }, hotkey: copyKey(settings.hotkey), mode: settings.mode, version: "0.1.0" };
+  return { state: dictState, asr, llm, permissions: { ...perms }, hotkey: copyKey(settings.hotkey), mode: settings.mode, version: "0.1.0", backend: backend(), gpu_build: gpuBuild };
 }
 function statusChanged() {
   emit("status-changed", status());

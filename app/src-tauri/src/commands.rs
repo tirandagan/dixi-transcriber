@@ -6,7 +6,7 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::cleanup::EvalCase;
-use crate::engine::{Change, EngineMsg, LearnResult, Outcome, RuleEdit};
+use crate::engine::{BackendReport, Change, EngineMsg, LearnResult, Outcome, RuleEdit};
 use crate::models::{ModelKind, ModelStatus};
 use crate::permissions::Permissions;
 use crate::settings::{Hotkey, Mode, Settings};
@@ -22,6 +22,11 @@ pub struct Status {
     pub hotkey: Hotkey,
     pub mode: Mode,
     pub version: String,
+    /// What the models run on and why a GPU build is on the processor (`detail`); null until a
+    /// model has loaded.
+    pub backend: Option<BackendReport>,
+    /// A CUDA or Vulkan build: Settings shows the GPU switch.
+    pub gpu_build: bool,
 }
 
 pub fn status(app: &AppHandle) -> Status {
@@ -36,6 +41,8 @@ pub fn status(app: &AppHandle) -> Status {
         hotkey: settings.hotkey,
         mode: settings.mode,
         version: app.package_info().version.to_string(),
+        backend: shared.engine.backend(),
+        gpu_build: crate::engine::gpu_build(),
     }
 }
 
@@ -72,7 +79,7 @@ pub fn apply_settings(app: &AppHandle, new: Settings) -> Result<Settings, String
             h.set_key(new.hotkey.clone());
         }
     }
-    if (old.language.as_str(), old.transcript_style, old.cleanup, old.memory) != (new.language.as_str(), new.transcript_style, new.cleanup, new.memory) {
+    if (old.language.as_str(), old.transcript_style, old.cleanup, old.memory, old.gpu) != (new.language.as_str(), new.transcript_style, new.cleanup, new.memory, new.gpu) {
         shared.engine.send(EngineMsg::SetSettings(new.clone()));
     }
     if old.autostart != new.autostart || old.onboarded != new.onboarded {

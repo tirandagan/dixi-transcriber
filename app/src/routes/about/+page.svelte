@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, bytesLabel, type Footprint, type Memory } from "$lib/api";
+  import { api, backendLabel, bytesLabel, type Footprint, type Memory } from "$lib/api";
   import { live } from "$lib/app.svelte";
 
   let version = $state("");
@@ -119,7 +119,11 @@
       <div><dt class="label">Memory in use</dt><dd class="num">{footprint?.bytes != null ? bytesLabel(footprint.bytes) : "—"}{footprint?.ram != null ? ` of ${Math.round(footprint.ram / 2 ** 30)} GB` : ""}</dd></div>
       <div><dt class="label">Mode</dt><dd>{memory === "Light" ? "Light" : memory === "Ready" ? "Keep ready" : "—"}</dd></div>
       <div><dt class="label">Cleanup model</dt><dd>{llmState}</dd></div>
+      <div><dt class="label">Backend</dt><dd>{backendLabel(live.status?.backend)}</dd></div>
     </dl>
+    {#if live.status?.backend?.detail}
+      <p class="why">On the processor: {live.status.backend.detail}.</p>
+    {/if}
     <p class="why">The same figure as Activity Monitor's Memory column. The 2.5 GB of model weights are read from disk on demand and not counted in it. Change the mode in Settings.</p>
   </section>
 
@@ -196,7 +200,7 @@
   }
   .mem {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
     gap: 16px;
     margin-top: 12px;
   }

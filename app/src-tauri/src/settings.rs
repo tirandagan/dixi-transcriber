@@ -72,6 +72,16 @@ pub enum Memory {
     Light,
 }
 
+/// Whether the models may run on the graphics card. `Off` keeps both on the processor in a CUDA or
+/// Vulkan build (for a card that misbehaves, or to leave its memory to something else). The switch is
+/// shown only in those builds; on a Mac, Metal is always used unless the file says `Off`.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Gpu {
+    #[default]
+    Auto,
+    Off,
+}
+
 /// How long Light mode keeps the cleanup model after the last dictation.
 pub const LIGHT_IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
@@ -105,6 +115,9 @@ pub struct Settings {
     /// Detected from the installed RAM when the file has no value (first run, or a file written
     /// before this setting), then kept.
     pub memory: Memory,
+    /// Use the graphics card when the build has a GPU backend. Takes effect at once: the engine
+    /// loads both models again on the new side.
+    pub gpu: Gpu,
 }
 
 impl Default for Settings {
@@ -122,6 +135,7 @@ impl Default for Settings {
             autostart: true,
             onboarded: false,
             memory: Memory::for_ram(crate::models::total_ram()),
+            gpu: Gpu::Auto,
         }
     }
 }
@@ -203,6 +217,22 @@ mod tests {
         s.memory = Memory::Ready;
         save(&dir, &s).unwrap();
         assert_eq!(load(&dir).memory, Memory::Ready);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn gpu_defaults_to_auto_and_round_trips() {
+        let dir = std::env::temp_dir().join(format!("vd-settings-gpu-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // a file from before the setting
+        std::fs::write(dir.join("settings.toml"), "cues = true\n").unwrap();
+        assert_eq!(load(&dir).gpu, Gpu::Auto);
+        std::fs::write(dir.join("settings.toml"), "gpu = \"Off\"\n").unwrap();
+        assert_eq!(load(&dir).gpu, Gpu::Off);
+        let mut s = Settings::default();
+        s.gpu = Gpu::Off;
+        save(&dir, &s).unwrap();
+        assert_eq!(load(&dir).gpu, Gpu::Off);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

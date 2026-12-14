@@ -9,6 +9,12 @@ export type PermState = "Granted" | "Denied" | "Unknown" | "NotNeeded";
 export type ModelKind = "Asr" | "Llm";
 /** Ready keeps the cleanup model in memory; Light frees it after 10 idle minutes and reloads it on key-down. */
 export type Memory = "Ready" | "Light";
+/** Auto uses the graphics card when the build has one; Off keeps both models on the processor. */
+export type Gpu = "Auto" | "Off";
+/** What the models run on: Metal on a Mac, CUDA or Vulkan in those Windows/Linux builds, else the processor. */
+export type Backend = "Metal" | "Cuda" | "Vulkan" | "Cpu";
+/** `detail`: why a GPU build runs on the processor (or where the other model runs when they differ). */
+export interface BackendReport { backend: Backend; device: string; detail: string | null }
 
 /** `modifiers`: any of "ctrl" | "alt" | "shift" | "meta" (left/right folded). `label` is derived by
  *  the core ("⇧⌘B", "fn", "Ctrl+Shift+B") and ignored when sent back. */
@@ -27,6 +33,7 @@ export interface Settings {
   autostart: boolean;
   onboarded: boolean;
   memory: Memory;
+  gpu: Gpu;
 }
 
 /** This process's footprint (Activity Monitor's Memory column) and the installed RAM, in bytes. */
@@ -94,6 +101,10 @@ export interface Status {
   hotkey: Hotkey;
   mode: Mode;
   version: string;
+  /** null until a model has loaded. */
+  backend: BackendReport | null;
+  /** A CUDA or Vulkan build: Settings shows the GPU switch. */
+  gpu_build: boolean;
 }
 
 export interface EvalCase { input: string; output: string; ms: number; fallback: string | null }

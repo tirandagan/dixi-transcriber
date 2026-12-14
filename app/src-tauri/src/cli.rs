@@ -26,6 +26,7 @@ fn engine_ready(data_dir: &Path, settings: &Settings) -> Result<EngineHandle, St
         match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(EngineEvent::Asr(s)) => asr = s,
             Ok(EngineEvent::Llm(s)) => llm = s,
+            Ok(EngineEvent::Backend(..)) => {}
             Err(_) => return Err("timed out waiting for the models to load".into()),
         }
     }
@@ -56,6 +57,23 @@ fn read_wav(path: &str) -> Result<Job, String> {
     Ok(Job { pcm16k, raw_only: false, seconds })
 }
 
+/// `"backend"` ("Metal", "Cuda", "Vulkan", "Cpu"), `"device"` and `"backend_detail"` (why a GPU
+/// build runs on the processor) for the JSON lines below.
+fn backend_fields(engine: &EngineHandle) -> serde_json::Value {
+    match engine.backend() {
+        Some(r) => serde_json::json!({ "backend": r.backend, "device": r.device, "backend_detail": r.detail }),
+        None => serde_json::json!({ "backend": null, "device": null, "backend_detail": null }),
+    }
+}
+
+/// Adds `extra`'s fields to `line`.
+fn with(mut line: serde_json::Value, extra: serde_json::Value) -> serde_json::Value {
+    if let (Some(l), serde_json::Value::Object(e)) = (line.as_object_mut(), extra) {
+        l.extend(e);
+    }
+    line
+}
+
 /// `--selftest <wav>`: transcribe and clean one file, print a JSON line, no paste. Exit 0 on success.
 pub fn selftest(data_dir: &Path, settings: &Settings, wav: &str) -> i32 {
     let run = || -> Result<(), String> {
@@ -64,10 +82,13 @@ pub fn selftest(data_dir: &Path, settings: &Settings, wav: &str) -> i32 {
         let outcome = engine.transcribe(job)?;
         println!(
             "{}",
-            serde_json::json!({
-                "raw": outcome.raw, "text": outcome.text, "fallback": outcome.fallback,
-                "asr_ms": outcome.asr_ms, "clean_ms": outcome.clean_ms,
-            })
+            with(
+                serde_json::json!({
+                    "raw": outcome.raw, "text": outcome.text, "fallback": outcome.fallback,
+                    "asr_ms": outcome.asr_ms, "clean_ms": outcome.clean_ms,
+                }),
+                backend_fields(&engine),
+            )
         );
         engine.shutdown();
         Ok(())
@@ -119,7 +140,10 @@ pub fn clean(data_dir: &Path, settings: &Settings, text: &str) -> i32 {
         let outcome = engine.clean_text(text.to_string())?;
         println!(
             "{}",
-            serde_json::json!({ "raw": outcome.raw, "text": outcome.text, "fallback": outcome.fallback, "clean_ms": outcome.clean_ms, "changes": outcome.changes })
+            with(
+                serde_json::json!({ "raw": outcome.raw, "text": outcome.text, "fallback": outcome.fallback, "clean_ms": outcome.clean_ms, "changes": outcome.changes }),
+                backend_fields(&engine),
+            )
         );
         engine.shutdown();
         Ok(())
