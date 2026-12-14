@@ -43,8 +43,14 @@ const PENDING_EVERY: Duration = Duration::from_millis(50);
 /// Extra time on top of the engine's own cleanup deadline before the loop pastes the raw text
 /// itself (the engine normally gives up first and answers with fallback "slow").
 const CLEAN_GRACE: Duration = Duration::from_millis(1000);
-/// An engine busy this long on one dictation is hung: restart it.
+/// An engine busy this long on one dictation is hung: restart it. Longer recordings get their own
+/// length on top (`hang_after`): recognition runs faster than real time even on a slow processor,
+/// so a long dictation is not mistaken for a hang and lost.
 const HANG_AFTER: Duration = Duration::from_secs(20);
+
+fn hang_after(seconds: f32) -> Duration {
+    HANG_AFTER + Duration::from_secs_f32(seconds.max(0.0))
+}
 /// Our own paste (Cmd/Ctrl+V) comes back through the key tap as `Other`; keys seen this long
 /// after the paste returned still count as ours and do not cancel a recording in progress.
 const OWN_KEYS_SLACK: Duration = Duration::from_millis(250);
@@ -503,6 +509,8 @@ struct Pending {
     resent: bool,
     /// The recording's loudest sample: tells a muted microphone from a quiet speaker.
     peak: f32,
+    /// The recording's length (`job` is emptied once heard).
+    seconds: f32,
 }
 
 impl Pending {
@@ -594,7 +602,8 @@ impl Core {
                 p.done = p.raw_outcome("slow", now).map(Ok);
             }
         }
-        if self.queue.iter().any(|p| p.done.is_none()) && w.engine_busy_for().is_some_and(|d| d >= HANG_AFTER) {
+        let longest = self.queue.iter().filter(|p| p.done.is_none()).map(|p| p.seconds).reduce(f32::max);
+        if longest.is_some_and(|s| w.engine_busy_for().is_some_and(|d| d >= hang_after(s))) {
             self.recover(w, now, "the speech engine stopped answering");
         }
         self.drain(w);
@@ -701,6 +710,7 @@ impl Core {
         job.raw_only = !settings.cleanup;
         job.test = rec.test.is_some();
         let peak = peak(&job.pcm16k);
+        let seconds = job.seconds;
         let seq = self.next_seq;
         self.next_seq += 1;
         log::info!("queue: #{seq} submitted ({:.1} s, {} ahead)", job.seconds, self.queue.len());
@@ -715,6 +725,7 @@ impl Core {
             test: rec.test.map(|(_, reply)| reply),
             resent: false,
             peak,
+            seconds,
         });
     }
 
@@ -1102,7 +1113,7 @@ mod tests {
         w.busy = Some(ms(5000));
         c.tick(&mut w, t0 + ms(6000));
         assert_eq!(w.restarts, 0, "five seconds is not a hang");
-        w.busy = Some(HANG_AFTER);
+        w.busy = Some(hang_after(1.0));
         c.tick(&mut w, t0 + ms(25_000));
         assert_eq!(w.restarts, 1);
         // Both recordings went to the new engine, in order, under new numbers.
@@ -1115,6 +1126,20 @@ mod tests {
         done(&mut c, &mut w, 2, "first", t0 + ms(26_000));
         done(&mut c, &mut w, 3, "second", t0 + ms(26_100));
         assert_eq!(w.pasted, vec!["first", "second"]);
+    }
+
+    #[test]
+    fn a_long_recording_gets_longer_before_it_counts_as_a_hang() {
+        let (mut c, mut w) = (Core::default(), Fake::default());
+        let t0 = Instant::now();
+        hold(&mut c, &mut w, t0, ms(1000));
+        c.queue[0].seconds = 120.0; // a two-minute toggle dictation on a slow processor
+        w.busy = Some(HANG_AFTER + Duration::from_secs(30));
+        c.tick(&mut w, t0 + ms(60_000));
+        assert_eq!(w.restarts, 0, "still recognising a long recording");
+        w.busy = Some(hang_after(120.0));
+        c.tick(&mut w, t0 + ms(150_000));
+        assert_eq!(w.restarts, 1);
     }
 
     #[test]
