@@ -7,7 +7,9 @@ export type ChangeSource = "Correction" | "Dictionary" | "Cleanup";
 export type PermState = "Granted" | "Denied" | "Unknown" | "NotNeeded";
 export type ModelKind = "Asr" | "Llm";
 
-export interface Hotkey { key: string }
+/** `modifiers`: any of "ctrl" | "alt" | "shift" | "meta" (left/right folded). `label` is derived by
+ *  the core ("⇧⌘B", "fn", "Ctrl+Shift+B") and ignored when sent back. */
+export interface Hotkey { key: string; modifiers: string[]; label: string }
 
 export interface Settings {
   hotkey: Hotkey;

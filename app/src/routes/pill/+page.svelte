@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, keyLabel, type Status } from "$lib/api";
+  import { api, hotkeyLabel, type Status } from "$lib/api";
 
   let phase = $state("Idle");
   let text = $state("");
@@ -23,7 +23,7 @@
   });
 
   const tone = $derived(phase === "Recording" ? "rec" : phase === "Transcribing" ? "hot" : phase === "Pasted" ? "ok" : "off");
-  const key = $derived(status ? keyLabel(status.hotkey.key).toUpperCase() : "FN");
+  const key = $derived(status ? hotkeyLabel(status.hotkey).toUpperCase() : "FN");
   const hint = $derived(status?.mode === "Toggle" ? `TAP ${key} TO STOP` : `RELEASE ${key}`);
   const line = $derived(
     phase === "Recording" ? "Listening…" : phase === "Transcribing" ? "Transcribing…" : phase === "Pasted" ? text || "Pasted" : phase === "Paused" ? "Paused" : "Ready",

@@ -4,6 +4,7 @@ import type {
   Api, Change, DictationStateEvent, EvalCase, HistoryEntry, Hotkey, LearnResult, ModelProgress,
   ModelStatus, Outcome, Permissions, Settings, Status,
 } from "./types";
+import { hotkeyLabel } from "./hotkey";
 import seed from "./mock-history.json";
 import seedPrompt from "./mock-prompt.md?raw";
 
@@ -57,7 +58,7 @@ let prompt = "# Cleanup rules\n\n" + seedPrompt;
 
 const fresh = params.has("fresh");
 let settings: Settings = {
-  hotkey: { key: "fn" }, mode: "Hold", cues: true, language: "en", cleanup: true, transcript_style: "Clean",
+  hotkey: { key: "fn", modifiers: [], label: "fn" }, mode: "Hold", cues: true, language: "en", cleanup: true, transcript_style: "Clean",
   paste: true, pill: true, autostart: true, onboarded: !fresh,
 };
 const GB = 1024 ** 3;
@@ -70,8 +71,13 @@ let perms: Permissions = fresh
 let dictState = "Idle";
 let downloading = false;
 
+function copyKey(h: Hotkey): Hotkey {
+  const k = { key: h.key, modifiers: [...(h.modifiers ?? [])], label: "" };
+  return { ...k, label: hotkeyLabel(k) };
+}
+
 function status(): Status {
-  return { state: dictState, asr, llm, permissions: { ...perms }, hotkey: { ...settings.hotkey }, mode: settings.mode, version: "0.1.0" };
+  return { state: dictState, asr, llm, permissions: { ...perms }, hotkey: copyKey(settings.hotkey), mode: settings.mode, version: "0.1.0" };
 }
 function statusChanged() {
   emit("status-changed", status());
@@ -174,9 +180,9 @@ const EVAL_OUT: [string, string, string | null][] = [
 
 export const mockApi: Api = {
   async get_status() { return status(); },
-  async get_settings() { return { ...settings, hotkey: { ...settings.hotkey } }; },
+  async get_settings() { return { ...settings, hotkey: copyKey(settings.hotkey) }; },
   async set_settings(s) {
-    settings = { ...s, hotkey: { ...s.hotkey } };
+    settings = { ...s, hotkey: copyKey(s.hotkey) };
     statusChanged();
     return mockApi.get_settings();
   },
@@ -252,14 +258,42 @@ export const mockApi: Api = {
     }, 2500);
   },
   capture_hotkey() {
+    // Mirrors hotkey.rs: a non-modifier key with the modifiers held, or a modifier pressed and
+    // released on its own.
     return new Promise<Hotkey>((resolve) => {
-      const map: Record<string, string> = { ControlRight: "right_ctrl", AltRight: "right_alt", MetaRight: "right_cmd", ControlLeft: "left_ctrl", CapsLock: "capslock" };
-      const h = (e: KeyboardEvent) => {
-        e.preventDefault();
-        window.removeEventListener("keydown", h, true);
-        resolve({ key: map[e.code] ?? e.code.replace(/^Key/, "").toLowerCase() });
+      const sides: Record<string, string> = {
+        ControlLeft: "left_ctrl", ControlRight: "right_ctrl", AltLeft: "left_alt", AltRight: "right_alt",
+        ShiftLeft: "left_shift", ShiftRight: "right_shift", MetaLeft: "left_meta", MetaRight: "right_meta", Fn: "fn",
       };
-      window.addEventListener("keydown", h, true);
+      const gesture = new Set<string>();
+      const pressed = new Set<string>();
+      const name = (code: string) =>
+        code.startsWith("Key") ? `key_${code.slice(3).toLowerCase()}`
+        : code.startsWith("Digit") ? `num${code.slice(5)}`
+        : code.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase();
+      const done = (h: Omit<Hotkey, "label">) => {
+        window.removeEventListener("keydown", down, true);
+        window.removeEventListener("keyup", up, true);
+        resolve(copyKey({ ...h, label: "" }));
+      };
+      const down = (e: KeyboardEvent) => {
+        e.preventDefault();
+        if (e.repeat || e.code === "Escape") return;
+        gesture.add(e.code);
+        pressed.add(e.code);
+        if (sides[e.code]) return;
+        const modifiers = ([["ctrl", e.ctrlKey], ["alt", e.altKey], ["shift", e.shiftKey], ["meta", e.metaKey]] as const)
+          .filter(([, on]) => on)
+          .map(([m]) => m);
+        done({ key: name(e.code), modifiers });
+      };
+      const up = (e: KeyboardEvent) => {
+        if (sides[e.code] && gesture.size === 1 && gesture.has(e.code)) return done({ key: sides[e.code], modifiers: [] });
+        pressed.delete(e.code);
+        if (pressed.size === 0) gesture.clear();
+      };
+      window.addEventListener("keydown", down, true);
+      window.addEventListener("keyup", up, true);
     });
   },
   async test_recording(): Promise<Outcome> {

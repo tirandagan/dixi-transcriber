@@ -1,6 +1,6 @@
 //! Desktop I/O smoke test: permissions, hotkey, recording, cues, WAV, clipboard + paste.
 //!
-//!   cargo run -p app --example io_cli [-- --key right_ctrl] [-- --no-paste]
+//!   cargo run -p app --example io_cli [-- --key right_ctrl | --key "meta+shift+b"] [-- --no-paste]
 //!
 //! Hold the key (fn on macOS), speak, release. Writes /tmp/vd-io.wav (16 kHz mono i16) and
 //! pastes "hello from io_cli" into the focused window. Esc or Ctrl+C to quit.
@@ -12,8 +12,7 @@ use std::time::{Duration, Instant};
 
 use dixi_lib::audio::Recorder;
 use dixi_lib::cues::Cues;
-use dixi_lib::hotkey::{key_label, start_hotkey_listener, KeyEvent};
-use dixi_lib::settings::Hotkey;
+use dixi_lib::hotkey::{key_label, parse_hotkey, start_hotkey_listener, KeyEvent};
 use dixi_lib::{paste, permissions};
 
 fn main() {
@@ -22,7 +21,7 @@ fn main() {
         .iter()
         .position(|a| a == "--key")
         .and_then(|i| args.get(i + 1).cloned())
-        .map(|key| Hotkey { key })
+        .map(|k| parse_hotkey(&k).unwrap_or_else(|| panic!("--key: cannot parse {k:?}")))
         .unwrap_or_default();
     let do_paste = !args.iter().any(|a| a == "--no-paste");
     let simulate = args.iter().any(|a| a == "--simulate");
@@ -36,19 +35,38 @@ fn main() {
     let _handle = start_hotkey_listener(key.clone(), tx);
     println!("hold {} to record, release to stop (Esc quits)", key_label(&key));
     if simulate {
-        let code: u32 = match key.key.as_str() {
-            "f13" => 105,
-            "f14" => 107,
-            "f15" => 113,
-            other => panic!("--simulate supports f13..f15, not {other}"),
+        use rdev::{simulate, EventType, Key};
+        let main = match key.key.as_str() {
+            "f13" => Key::Unknown(105),
+            "f14" => Key::Unknown(107),
+            "f15" => Key::Unknown(113),
+            "key_b" => Key::KeyB,
+            other => panic!("--simulate supports f13..f15 and key_b, not {other}"),
         };
+        let mods: Vec<Key> = key
+            .modifiers
+            .iter()
+            .map(|m| match m.as_str() {
+                "ctrl" => Key::ControlLeft,
+                "alt" => Key::Alt,
+                "shift" => Key::ShiftLeft,
+                _ => Key::MetaLeft,
+            })
+            .collect();
         std::thread::spawn(move || {
-            use rdev::{simulate, EventType, Key};
             let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
             pause(1000);
-            let _ = simulate(&EventType::KeyPress(Key::Unknown(code)));
+            for m in &mods {
+                let _ = simulate(&EventType::KeyPress(*m));
+                pause(30);
+            }
+            let _ = simulate(&EventType::KeyPress(main));
             pause(2000);
-            let _ = simulate(&EventType::KeyRelease(Key::Unknown(code)));
+            let _ = simulate(&EventType::KeyRelease(main));
+            for m in mods.iter().rev() {
+                pause(30);
+                let _ = simulate(&EventType::KeyRelease(*m));
+            }
             pause(1500);
             let _ = simulate(&EventType::KeyPress(Key::Escape));
             let _ = simulate(&EventType::KeyRelease(Key::Escape));

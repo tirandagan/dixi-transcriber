@@ -44,7 +44,14 @@ fn send_paste_chord() -> Result<(), String> {
     let modifier = if cfg!(target_os = "macos") { Key::Meta } else { Key::Control };
     let mut enigo = Enigo::new(&Settings::default()).map_err(|e| format!("paste: {e}"))?;
     enigo.key(modifier, Direction::Press).map_err(|e| format!("paste: {e}"))?;
-    let click = enigo.key(Key::Unicode('v'), Direction::Click);
+    // macOS: `Key::Unicode('v')` asks the input source for a layout-dependent keycode, and that
+    // call traps when made off the main thread on macOS 26. Post the physical V key instead
+    // (kVK_ANSI_V = 9), which Cmd+V shortcuts use on every layout macOS ships.
+    #[cfg(target_os = "macos")]
+    let v_key = Key::Other(9);
+    #[cfg(not(target_os = "macos"))]
+    let v_key = Key::Unicode('v');
+    let click = enigo.key(v_key, Direction::Click);
     // Always release the modifier, even if the click failed.
     let release = enigo.key(modifier, Direction::Release);
     click.and(release).map_err(|e| format!("paste: {e}"))

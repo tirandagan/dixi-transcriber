@@ -5,16 +5,47 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+/// The dictation key: one main key plus the modifiers that must be held with it ("cmd+shift+b").
+/// A bare key (no modifiers) is the old single-key form, e.g. fn or Right Ctrl.
+///
+/// Serialized with an extra, derived `label` ("⇧⌘B", "fn", "Ctrl+Shift+B") so the UI never has to
+/// render key names itself; `label` is ignored when read back.
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Hotkey {
-    /// rdev key name in lowercase snake: "fn", "right_ctrl", "f13", "right_alt", ...
+    /// rdev key name in lowercase snake: "fn", "right_ctrl", "f13", "key_b", "space", ...
     pub key: String,
+    /// Required modifiers, left/right folded: any of "ctrl", "alt", "shift", "meta", in that order.
+    /// Empty for a bare key; settings files written before chords existed have none.
+    #[serde(default)]
+    pub modifiers: Vec<String>,
+}
+
+impl Hotkey {
+    pub fn bare(key: &str) -> Self {
+        Hotkey { key: key.into(), modifiers: Vec::new() }
+    }
+
+    /// Display label: macOS style on macOS ("⇧⌘B", "⌃⌥Space", "fn", "Right Ctrl"), "Ctrl+Shift+B"
+    /// elsewhere.
+    pub fn label(&self) -> String {
+        crate::hotkey::key_label(self)
+    }
+}
+
+impl Serialize for Hotkey {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut st = ser.serialize_struct("Hotkey", 3)?;
+        st.serialize_field("key", &self.key)?;
+        st.serialize_field("modifiers", &self.modifiers)?;
+        st.serialize_field("label", &self.label())?;
+        st.end()
+    }
 }
 
 impl Default for Hotkey {
     fn default() -> Self {
-        let key = if cfg!(target_os = "macos") { "fn" } else { "right_ctrl" };
-        Hotkey { key: key.into() }
+        Hotkey::bare(if cfg!(target_os = "macos") { "fn" } else { "right_ctrl" })
     }
 }
 
@@ -109,6 +140,13 @@ mod tests {
         let partial = load(&dir);
         assert!(!partial.cues);
         assert_eq!(partial.hotkey, Hotkey::default());
+        // A file from before chords: `[hotkey] key = ...` with no modifiers.
+        std::fs::write(dir.join("settings.toml"), "[hotkey]\nkey = \"f13\"\n").unwrap();
+        assert_eq!(load(&dir).hotkey, Hotkey::bare("f13"));
+        let mut chord = Settings::default();
+        chord.hotkey = Hotkey { key: "key_b".into(), modifiers: vec!["shift".into(), "meta".into()] };
+        save(&dir, &chord).unwrap();
+        assert_eq!(load(&dir).hotkey, chord.hotkey);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

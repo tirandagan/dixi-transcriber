@@ -1,5 +1,5 @@
 // Shared live status for the main window: loaded once, kept current by `status-changed`.
-import { api, keyLabel, modelReady, type Status } from "./api";
+import { api, hotkeyLabel, modelReady, type Status } from "./api";
 
 export const live = $state<{ status: Status | null }>({ status: null });
 
@@ -14,7 +14,7 @@ export function startStatus() {
 /** The top-bar chip: "LOCAL · READY · HOLD FN", or what is in the way. */
 export function chip(s: Status | null): { text: string; tone: "ok" | "hot" | "off" | "rec" } {
   if (!s) return { text: "LOCAL · STARTING", tone: "off" };
-  const key = keyLabel(s.hotkey.key).toUpperCase();
+  const key = hotkeyLabel(s.hotkey).toUpperCase();
   const verb = s.mode === "Hold" ? "HOLD" : "TAP";
   if (s.permissions.accessibility === "Denied" || s.permissions.microphone === "Denied")
     return { text: "LOCAL · PERMISSION NEEDED", tone: "hot" };

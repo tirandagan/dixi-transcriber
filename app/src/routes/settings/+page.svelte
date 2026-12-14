@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, keyLabel, LANGUAGES, type Settings, type Outcome } from "$lib/api";
+  import { api, hotkeyLabel, sharedWithApps, SHARED_NOTE, LANGUAGES, type Settings, type Outcome } from "$lib/api";
   import { live } from "$lib/app.svelte";
   import { secs } from "$lib/board";
   import Switch from "$lib/components/Switch.svelte";
@@ -36,6 +36,8 @@
     try {
       s.hotkey = await api.capture_hotkey();
       await save("Hotkey");
+    } catch (e) {
+      saved = `Hotkey unchanged: ${e}`;
     } finally {
       capturing = false;
     }
@@ -54,7 +56,8 @@
     }
   }
 
-  const label = $derived(s ? keyLabel(s.hotkey.key) : "");
+  const label = $derived(s ? hotkeyLabel(s.hotkey) : "");
+  const shared = $derived(!!s && sharedWithApps(s.hotkey));
 </script>
 
 <div class="page">
@@ -64,9 +67,9 @@
         <section class="panel gate" aria-labelledby="hk-h">
           <div class="code" aria-live="polite">
             {#if capturing}
-              <p class="press">Press a key</p>
+              <p class="press">Press a key or key combination</p>
             {:else}
-              <p class="display big">{label}</p>
+              <p class="display big" class:long={label.length > 5}>{label}</p>
             {/if}
           </div>
           <div class="gate-side">
@@ -78,6 +81,9 @@
               <button class="btn btn-quiet" onclick={changeKey} disabled={capturing}>{capturing ? "Listening for a key…" : "Change…"}</button>
               <Segmented label="Mode" bind:value={s.mode} options={[["Hold", "Hold to talk"], ["Toggle", "Tap to toggle"]]} onchange={() => save("Mode")} />
             </div>
+            {#if shared && !capturing}
+              <p class="note">{SHARED_NOTE}{s.mode === "Hold" ? " Tap to toggle suits a chord better than holding it." : ""}</p>
+            {/if}
           </div>
         </section>
 
@@ -202,6 +208,15 @@
     line-height: 0.9;
     letter-spacing: -0.03em;
     text-transform: uppercase;
+  }
+  .big.long {
+    font-size: 56px;
+    line-height: 1;
+  }
+  .note {
+    margin-top: 14px;
+    font-size: 13px;
+    color: var(--hot);
   }
   .press {
     font: 600 22px/1.2 var(--display);

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
-  import { api, inTauri, keyLabel, modelReady, type Permissions, type Settings, type HistoryEntry } from "$lib/api";
+  import { api, inTauri, hotkeyLabel, sharedWithApps, SHARED_NOTE, modelReady, type Permissions, type Settings, type HistoryEntry } from "$lib/api";
   import { live } from "$lib/app.svelte";
   import { secs } from "$lib/board";
   import Models from "$lib/components/Models.svelte";
@@ -20,7 +20,8 @@
     !!permsNow && (["accessibility", "microphone"] as const).every((k) => ["Granted", "NotNeeded"].includes(permsNow[k])),
   );
   const modelsOk = $derived(!!live.status && modelReady(live.status.asr) && modelReady(live.status.llm));
-  const key = $derived(s ? keyLabel(s.hotkey.key) : "fn");
+  const key = $derived(s ? hotkeyLabel(s.hotkey) : "fn");
+  const shared = $derived(!!s && sharedWithApps(s.hotkey));
   const verb = $derived(s?.mode === "Toggle" ? "Tap" : "Hold");
 
   const steps = $derived([
@@ -47,6 +48,8 @@
     try {
       s.hotkey = await api.capture_hotkey();
       s = await api.set_settings($state.snapshot(s));
+    } catch {
+      // Timed out with no key: keep the current one.
     } finally {
       capturing = false;
     }
@@ -111,9 +114,12 @@
         <p class="lead">This is the key you hold while talking. The default suits most keyboards; pick another if {key} already does something for you.</p>
       </header>
       <section class="proof gate" aria-label="Hotkey">
-        <p class="display code" aria-live="polite">{capturing ? "…" : key}</p>
+        <p class="display code" class:long={!capturing && key.length > 5} aria-live="polite">{capturing ? "…" : key}</p>
         <div>
-          <p class="hint">{capturing ? "Press the key you want to use." : `Hold ${key} anywhere to dictate. Escape cancels.`}</p>
+          <p class="hint">{capturing ? "Press a key or key combination." : `${verb} ${key} anywhere to dictate. Escape cancels.`}</p>
+          {#if shared && !capturing}
+            <p class="hint note">{SHARED_NOTE}{s?.mode === "Hold" ? " Tap to toggle (Settings) suits a chord better than holding it." : ""}</p>
+          {/if}
           <button class="btn btn-quiet" onclick={changeKey} disabled={capturing}>{capturing ? "Listening for a key…" : "Change…"}</button>
         </div>
       </section>
@@ -275,6 +281,14 @@
     padding-right: 36px;
     border-right: 1px dashed var(--line-strong);
     min-width: 180px;
+  }
+  .code.long {
+    font-size: 64px;
+    line-height: 1;
+  }
+  .note {
+    color: var(--hot);
+    font-size: 13px;
   }
   .hint {
     color: var(--muted);

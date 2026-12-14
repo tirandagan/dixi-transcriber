@@ -6,6 +6,7 @@ import type { Api, ModelStatus, PermState } from "./types";
 import { mockApi } from "./mock";
 
 export * from "./types";
+export { keyLabel, hotkeyLabel, sharedWithApps, SHARED_NOTE } from "./hotkey";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -68,19 +69,6 @@ export function pct(bytes: number, total: number): number {
 
 export function permLabel(p: PermState): string {
   return p === "NotNeeded" ? "Not needed" : p;
-}
-
-const KEY_LABELS: Record<string, string> = {
-  fn: "fn", function: "fn", right_ctrl: "Right Ctrl", controlright: "Right Ctrl", right_alt: "Right Alt",
-  altgr: "Right Alt", right_cmd: "Right Cmd", metaright: "Right Cmd", left_ctrl: "Left Ctrl", capslock: "Caps Lock",
-};
-
-/** Display label for an rdev key name ("fn", "Right Ctrl", "F13"). Mirrors hotkey::key_label. */
-export function keyLabel(key: string): string {
-  const k = key.toLowerCase();
-  if (KEY_LABELS[k]) return KEY_LABELS[k];
-  if (/^f\d{1,2}$/.test(k)) return k.toUpperCase();
-  return key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 export const LANGUAGES: [string, string][] = [

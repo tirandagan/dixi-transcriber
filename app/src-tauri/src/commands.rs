@@ -326,19 +326,24 @@ pub fn open_permission_settings(which: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Waits for the next bare key, makes it the hotkey, saves, and returns it.
+/// Waits (up to 60 s) for the next key or chord the user performs, makes it the hotkey, saves,
+/// and returns it. The returned `Hotkey` carries its display `label`.
 #[tauri::command]
 pub async fn capture_hotkey(app: AppHandle) -> Result<Hotkey, String> {
     let shared = app.state::<SharedState>().inner().clone();
     let (tx, rx) = std::sync::mpsc::channel::<Hotkey>();
-    {
-        let guard = shared.hotkey.lock().unwrap();
-        guard.as_ref().ok_or("hotkey listener not running")?.capture_next(tx);
-    }
-    let hotkey = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(30)))
+    let handle = shared.hotkey.lock().unwrap().clone().ok_or("hotkey listener not running")?;
+    handle.capture_next(tx);
+    let got = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(60)))
         .await
-        .map_err(|e| e.to_string())?
-        .map_err(|_| "no key pressed".to_string())?;
+        .map_err(|e| e.to_string())?;
+    let hotkey = match got {
+        Ok(h) => h,
+        Err(_) => {
+            handle.cancel_capture();
+            return Err("no key pressed".to_string());
+        }
+    };
     let mut s = shared.settings();
     s.hotkey = hotkey.clone();
     apply_settings(&app, s)?;

@@ -62,7 +62,7 @@ and say so in your DONE report. `Cargo.toml` dependencies: add what you need und
 
 ```rust
 #[derive(Serialize, Deserialize, Clone)] pub struct Settings {
-  pub hotkey: Hotkey,            // default: macOS {key:"fn"}, else {key:"right_ctrl"}
+  pub hotkey: Hotkey,            // default: macOS {key:"fn"}, else {key:"right_ctrl"}; a chord such as cmd+shift+b
   pub mode: Mode,                // Hold | Toggle (default Hold)
   pub cues: bool,                // default true
   pub language: String,          // "en" | "auto" | ISO code of the 14 (default "en")
@@ -73,7 +73,10 @@ and say so in your DONE report. `Cargo.toml` dependencies: add what you need und
   pub autostart: bool,           // default true after onboarding
   pub onboarded: bool,
 }
-pub struct Hotkey { pub key: String /* rdev::Key name, e.g. "fn", "right_ctrl", "f13", "right_alt" */ }
+pub struct Hotkey { pub key: String /* rdev::Key name, e.g. "fn", "right_ctrl", "f13", "key_b", "space" */,
+  #[serde(default)] pub modifiers: Vec<String> /* "ctrl" | "alt" | "shift" | "meta", left/right folded; empty = bare key */ }
+// Serialized (JSON and settings.toml) with an extra derived `label` ("⇧⌘B", "⌃⌥Space", "fn", "Right Ctrl";
+// "Ctrl+Shift+B" off macOS), ignored when read. fn and a bare modifier key (right_ctrl) never take modifiers.
 ```
 
 ## Core types
@@ -128,9 +131,12 @@ pub struct Store { data_dir: PathBuf }  // read/write the files above; append_hi
 
 ```rust
 // hotkey.rs
-pub enum KeyEvent { Down, Up, Escape }
-pub fn start_hotkey_listener(initial: Hotkey, tx: Sender<KeyEvent>) -> HotkeyHandle; // handle.set_key(Hotkey); handle.capture_next(reply: oneshot) -> Hotkey (next bare key pressed)
-pub fn key_label(h: &Hotkey) -> String; // "fn", "Right Ctrl", "F13"
+pub enum KeyEvent { Down, Up, Escape, Other }  // Other: an unrelated key down (never the chord's own modifiers)
+pub fn start_hotkey_listener(initial: Hotkey, tx: Sender<KeyEvent>) -> HotkeyHandle;
+// handle.set_key(Hotkey); handle.capture_next(reply) -> the next chord performed (a non-modifier key with the
+// modifiers held, or a modifier/fn pressed and released alone; keys already down are ignored); handle.cancel_capture()
+pub fn key_label(h: &Hotkey) -> String; // = Hotkey::label(): "fn", "Right Ctrl", "F13", "⇧⌘B"
+pub fn parse_hotkey(s: &str) -> Option<Hotkey>; // "meta+shift+b", "ctrl+alt+space", "fn" (io_cli --key)
 // audio.rs
 pub struct Recorder;  pub fn start(&mut self) -> Result<(), String>; pub fn stop(&mut self) -> Job; pub fn level(&self) -> f32 /* 0..1 rms for the pill */
 pub fn list_inputs() -> Vec<String>;
@@ -178,7 +184,7 @@ any other key down cancels. Toggle mode: Down flips; Escape cancels. Minimum hol
   get_dictionary() -> Vec<String>              set_dictionary(terms)             get_corrections() -> Vec<[String;2]>   set_corrections(pairs)
   get_prompt() -> String                       set_prompt(markdown)              run_eval() -> Vec<EvalCase>  (also emits eval-progress per case)
   download_models()  (emits model-progress {kind, bytes, total})               check_permissions() -> Permissions   open_permission_settings(which)
-  capture_hotkey() -> Hotkey                   test_recording() -> Outcome (records 4 s, transcribes, no paste)
+  capture_hotkey() -> Hotkey (waits up to 60 s) test_recording() -> Outcome (records 4 s, transcribes, no paste)
   set_paused(bool)                             open_main(route)                  quit()
   ```
   Events: `dictation-state {state, text?, detail?}`, `audio-level {rms}`, `history-added {entry}`, `learned {result}`, `model-progress`, `status-changed {status}`, `eval-progress {case}`.
@@ -200,3 +206,4 @@ any other key down cancels. Toggle mode: Down flips; Escape cancels. Minimum hol
 - 2026-12-13 initial.
 - 2026-12-14 renamed to Dixi: productName "Dixi", identifier `com.tirandagan.dixi`, crate `dixi` (lib `dixi_lib`), binary `dixi`, release assets `Dixi_<ver>_aarch64.dmg`, `dixi_<ver>_amd64.AppImage`, `Dixi_<ver>_x64-setup.exe`. The data folder stays `~/voice-dictate` on every OS, so existing dictionaries, corrections, history and models carry over and the skill's scripts keep working; the skill and repo keep the name `voice-dictate`.
 - 2026-12-14 repo renamed `tirandagan/dixi-transcriber`, skill folder `~/.claude/skills/dixi-transcriber`. The Hammerspoon + Python implementation (`assets/legacy/`: server.py, dictate_llm.py, eval_cleanup.py, voice-dictate.lua, the launchd plist) and `scripts/install-legacy.sh` are deleted; `app/src-tauri/src/cleanup.rs` is now the reference for the cleanup behaviour and its regression cases, wherever this file still names `dictate_llm.py` or `eval_cleanup.py`. `assets/` keeps `cleanup_prompt.txt` (embedded by cleanup.rs), `dictionary.txt` and `corrections.txt` (install.sh's starter files). `install.sh --migrate` still removes the old version from a machine.
+- 2026-12-14 hotkey chords. `Hotkey` gains `modifiers` (serde default, so old `settings.toml` loads unchanged) and serializes a derived `label`; that is the whole IPC change: `get_status`, `get_settings`, `set_settings` and `capture_hotkey` return it inside `hotkey`, and the UI shows `hotkey.label` instead of formatting key names (`lib/hotkey.ts` keeps a formatter for the browser mock). The listener tracks held keys: a chord goes down when its main key is pressed with exactly its modifiers held and up when the main key or a required modifier is released; auto-repeat is ignored; bare keys (fn, Right Ctrl, F13) behave as before. `capture_hotkey` waits 60 s and cancels the pending capture on timeout. The tap only listens, so the focused app also sees a chord; Settings and onboarding say so when a letter or digit is paired with Cmd/Ctrl.

@@ -3,7 +3,7 @@
   import { fly } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { onMount, tick } from "svelte";
-  import { api, keyLabel, type HistoryEntry } from "$lib/api";
+  import { api, hotkeyLabel, type HistoryEntry } from "$lib/api";
   import { live } from "$lib/app.svelte";
   import { hhmm, day, todayStr, secs, rowState, taughtIds, learnSummary, type RowState } from "$lib/board";
   import Pass from "$lib/components/Pass.svelte";
@@ -45,7 +45,7 @@
   });
   const filtered = $derived(today || rawOnly || taughtOnly || q.trim() !== "");
   const selected = $derived(entries.find((e) => e.id === selectedId) ?? null);
-  const hotkey = $derived(live.status ? keyLabel(live.status.hotkey.key) : "fn");
+  const hotkey = $derived(live.status ? hotkeyLabel(live.status.hotkey) : "fn");
   const verb = $derived(live.status?.mode === "Toggle" ? "Tap" : "Hold");
 
   async function load() {
