@@ -1,0 +1,5 @@
+# voice-dictate corrections: one "wrong -> right" pair per line, learned from your fixes or typed here.
+# The left side is replaced with the right side (whole words, any capitalization) before and after
+# the cleanup model, and the pairs are shown to the model so it learns the pattern.
+# Teach from the menu (🎙 > Correct last dictation...) or:  bash <skill>/scripts/teach.sh "wrong" "right"
+# Hand edits apply after 🎙 > Reload dictionary & prompt.

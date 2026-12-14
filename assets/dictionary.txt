@@ -1,0 +1,5 @@
+# voice-dictate custom dictionary: one term per line, spelled the way you want it written.
+# The cleanup model uses these exact spellings when it hears them. Lines starting with # are ignored.
+# After editing, restart the server (menu 🎙 > Restart server) so the prompt is rebuilt.
+Claude Code
+Hammerspoon

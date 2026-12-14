@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.voice-dictate.server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__HOME__/voice-dictate/.venv/bin/python</string>
+    <string>__HOME__/voice-dictate/server.py</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HF_HUB_OFFLINE</key><string>1</string>
+    <key>DICTATE_LANGUAGE</key><string>en</string>
+    <key>DICTATE_MODE</key><string>clean</string>
+    <key>DICTATE_CLEANUP</key><string>1</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>__HOME__/voice-dictate/server.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/voice-dictate/server.log</string>
+</dict>
+</plist>
