@@ -1,5 +1,7 @@
 # Dixi
 
+<a href="https://github.com/tirandagan/dixi-transcriber"><img src="./docs/cover.webp" width="600" alt="Dixi: hold fn, speak, release. Talk to Claude Code with local models, no subscription." /></a>
+
 Dixi is push-to-talk dictation for people who talk to Claude Code. Hold **fn**, speak, let go:
 your words land in the terminal, cleaned up and ready to send.
 
@@ -18,7 +20,6 @@ Qwen3-4B-Instruct-2507 (Q4_K_M GGUF) for cleanup, both run through llama.cpp-fam
 Dixi learns names from your corrections, and the cleanup rules are a Markdown file you can edit.
 It is written in Rust with Tauri and released under MIT.
 
-<a href="https://github.com/tirandagan/dixi-transcriber"><img src="./docs/cover.webp" width="600" alt="Dixi: hold fn, speak, release. Talk to Claude Code with local models, no subscription." /></a>
 
 ## Install
 
