@@ -172,6 +172,7 @@ impl Loop {
     }
 
     fn set(&mut self, s: DictationState) {
+        log::info!("state: {}", s.name());
         self.expires = match &s {
             DictationState::Pasted { .. } => Some(Instant::now() + PASTED_FOR),
             DictationState::Error(_) => Some(Instant::now() + ERROR_FOR),
@@ -241,6 +242,7 @@ impl Loop {
         }
         let state = self.shared().state();
         let mode = self.shared().settings().mode;
+        log::info!("key: {ev:?} in {} ({} ms old)", state.name(), at.elapsed().as_millis());
         match (&state, ev) {
             (DictationState::Paused | DictationState::Transcribing, _) => {}
             (DictationState::Recording { .. }, KeyEvent::Escape) => self.cancel(),

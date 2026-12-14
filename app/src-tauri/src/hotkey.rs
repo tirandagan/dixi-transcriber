@@ -310,7 +310,13 @@ pub fn start_hotkey_listener(initial: Hotkey, tx: Sender<KeyEvent>) -> HotkeyHan
                     _ => return,
                 };
                 let mut s = shared.lock().unwrap();
-                match s.machine.feed(key, down) {
+                let watched = s.machine.watched.is_some_and(|w| w.main == key || mod_bit(key) & w.mods != 0);
+                let fed = s.machine.feed(key, down);
+                if watched {
+                    // One line per hotkey edge, so a missed press can be traced from the log.
+                    log::info!("hotkey: {key:?} {} -> {fed:?}", if down { "down" } else { "up" });
+                }
+                match fed {
                     Fed::Nothing => {}
                     Fed::Event(e) => {
                         let _ = tx.send(e);
