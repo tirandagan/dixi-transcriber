@@ -172,7 +172,8 @@ app_running() {
 
 # Does the installed binary understand a command-line flag? Checked by looking for the flag's text
 # in the binary, so the app is never launched just to ask.
-app_supports() { [ -n "$APP_BIN" ] && LC_ALL=C grep -aq -- "$1" "$APP_BIN" 2>/dev/null; }
+# The binary stores the command names without their dashes, so look for the bare word.
+app_supports() { [ -n "$APP_BIN" ] && LC_ALL=C grep -aq -- "${1#--}" "$APP_BIN" 2>/dev/null; }
 
 # Old-version detection
 legacy_hs_module() { [ -f "$HS_DIR/voice-dictate.lua" ]; }
