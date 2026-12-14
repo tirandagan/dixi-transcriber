@@ -116,9 +116,11 @@ jobs:
         if: matrix.variant == 'cuda'
         uses: Jimver/cuda-toolkit@3d45d157f327c09c04b50ee6ccdea2d9d017ec76 # v0.2.35
         with:
-          cuda: "12.9.1"
+          # 12.9.1's Windows installer exited with an error on the runner (run 49341627568); 12.8.1
+          # installs. ggml-cuda includes <nvml.h>, hence the nvml development package on both.
+          cuda: "12.8.1"
           method: network
-          sub-packages: ${{ runner.os == 'Windows' && '["nvcc", "nvvm", "crt", "cudart", "cublas", "cublas_dev", "thrust", "visual_studio_integration"]' || '["nvcc", "cudart-dev", "cccl"]' }}
+          sub-packages: ${{ runner.os == 'Windows' && '["nvcc", "nvvm", "crt", "cudart", "cublas", "cublas_dev", "thrust", "nvml_dev", "visual_studio_integration"]' || '["nvcc", "cudart-dev", "cccl", "nvml-dev"]' }}
           non-cuda-sub-packages: ${{ runner.os == 'Linux' && '["libcublas", "libcublas-dev"]' || '[]' }}
           use-github-cache: false
 
@@ -133,6 +135,10 @@ jobs:
           # the driver library, as the gpu-cuda feature does for llama (see Cargo.toml).
           echo "TRANSCRIBE_CMAKE_ARGS=-DGGML_CUDA_NO_VMM=ON -DCMAKE_CUDA_ARCHITECTURES=$archs" >> "$GITHUB_ENV"
           nvcc --version
+
+      - name: MSVC environment for the nested CMake builds (vulkan shaders, CUDA)
+        if: runner.os == 'Windows' && matrix.variant != 'cpu'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
       - name: Vulkan SDK
         if: matrix.variant == 'vulkan'
@@ -159,24 +165,13 @@ jobs:
         working-directory: app
         run: npm ci
 
-      - name: Build and attach (CPU)
-        if: matrix.variant == 'cpu'
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          projectPath: app
-          tauriScript: npm run tauri
-          args: ${{ matrix.args }}
-          releaseId: ${{ needs.create-release.outputs.release_id }}
-
+      # Every variant builds the same way and attaches with gh (run 49341627568 lost the CPU assets
+      # that tauri-action had uploaded to the draft; one uploader, one behaviour).
       - name: Build (${{ matrix.variant }})
-        if: matrix.variant != 'cpu'
         working-directory: app
         run: npm run tauri build -- ${{ matrix.args }}
 
       - name: Name and attach the ${{ matrix.variant }} bundle
-        if: matrix.variant != 'cpu'
         working-directory: app/src-tauri/target/release/bundle
         shell: bash
         env:
@@ -185,6 +180,13 @@ jobs:
           VARIANT: ${{ matrix.variant }}
         run: |
           shopt -s nullglob
+          if [ "$VARIANT" = cpu ]; then
+            # tauri's own names are the ones install.sh expects for the CPU builds.
+            files=(dmg/Dixi_*_aarch64.dmg appimage/Dixi_*_amd64.AppImage deb/Dixi_*_amd64.deb nsis/Dixi_*_x64-setup.exe)
+            [ "${#files[@]}" -ge 1 ] || { echo "::error::no bundle found"; exit 1; }
+            for f in "${files[@]}"; do du -h "$f" | tee -a "$GITHUB_STEP_SUMMARY"; gh release upload "$TAG" "$f" --repo "$GITHUB_REPOSITORY" --clobber; done
+            exit 0
+          fi
           if [ "$RUNNER_OS" = Windows ]; then
             built=(nsis/Dixi_*_x64-setup.exe); suffix="_x64-setup.exe"; named="_x64-${VARIANT}-setup.exe"
           else
