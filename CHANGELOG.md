@@ -6,6 +6,8 @@ under **Unreleased** until it ships. Plain words, for the people who use the app
 
 ## Unreleased
 
+## 0.2.0 · 2026-12-14
+
 - Board: drag the header edges to resize the Time, Heard, Took and State columns (within limits);
   the widths are remembered on this machine.
 

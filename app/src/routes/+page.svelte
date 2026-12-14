@@ -255,7 +255,7 @@
 
     <div class="board" style:--cols={colsCss}>
       <div class="hd label" aria-hidden="true">
-        <span>Time<i class="rz" onpointerdown={(e) => startResize("t", e)}></i></span><span>Heard<i class="rz" onpointerdown={(e) => startResize("h", e)}></i></span><span>Pasted</span><span class="r">Took<i class="rz" onpointerdown={(e) => startResize("k", e)}></i></span><span>State<i class="rz" onpointerdown={(e) => startResize("s", e)}></i></span>
+        <span>Time<i class="rz" role="separator" aria-orientation="vertical" aria-label="Resize the Time column" onpointerdown={(e) => startResize("t", e)}></i></span><span>Heard<i class="rz" role="separator" aria-orientation="vertical" aria-label="Resize the Heard column" onpointerdown={(e) => startResize("h", e)}></i></span><span>Pasted</span><span class="r">Took<i class="rz" role="separator" aria-orientation="vertical" aria-label="Resize the Took column" onpointerdown={(e) => startResize("k", e)}></i></span><span>State<i class="rz" role="separator" aria-orientation="vertical" aria-label="Resize the State column" onpointerdown={(e) => startResize("s", e)}></i></span>
       </div>
 
       {#if loaded && entries.length === 0}

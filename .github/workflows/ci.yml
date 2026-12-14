@@ -47,6 +47,8 @@ jobs:
         run: |
           mkdir -p ../build   # tauri::generate_context! wants frontendDist to exist
           cargo check
+          # The ACL test keeps lib.rs, build.rs and permissions/app.toml naming the same commands.
+          cargo test --release --test acl
 
   build:
     if: github.event_name != 'schedule'

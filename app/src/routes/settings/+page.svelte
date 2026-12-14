@@ -91,8 +91,8 @@
   // paste.rs sends CmdEnter as Ctrl+Enter off macOS, OptionEnter as Alt+Enter.
   const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
   const BREAKS: [Settings["paragraph_key"], string][] = mac
-    ? [["CmdEnter", "⌘ Return"], ["ShiftEnter", "⇧ Return"], ["OptionEnter", "⌥ Return"], ["CtrlJ", "Control J"], ["Plain", "Paste as is"]]
-    : [["CmdEnter", "Ctrl+Enter"], ["ShiftEnter", "Shift+Enter"], ["OptionEnter", "Alt+Enter"], ["CtrlJ", "Ctrl+J"], ["Plain", "Paste as is"]];
+    ? [["Plain", "Paste as is"], ["ShiftEnter", "⇧ Return"], ["OptionEnter", "⌥ Return"], ["CtrlJ", "Control J"], ["CmdEnter", "⌘ Return"]]
+    : [["Plain", "Paste as is"], ["ShiftEnter", "Shift+Enter"], ["OptionEnter", "Alt+Enter"], ["CtrlJ", "Ctrl+J"], ["CmdEnter", "Ctrl+Enter"]];
 
   const label = $derived(s ? hotkeyLabel(s.hotkey) : "");
   const shared = $derived(!!s && sharedWithApps(s.hotkey));
@@ -137,13 +137,9 @@
               <Segmented label="Transcript style" bind:value={s.transcript_style} options={[["Clean", "Clean"], ["Verbatim", "Verbatim"]]} onchange={() => save("Style")} />
             </div>
             <div class="row">
-              <div><p class="name">Paragraph breaks</p><p class="why">A paste keeps its blank lines in Claude Code and most editors, so "Paste as is" is right there. Pick a key chord only for an app that drops them; ⌘ Return sends the message in a terminal.</p></div>
+              <div><p class="name">Paragraph breaks</p><p class="why">A paste keeps its blank lines in Claude Code and most editors, so "Paste as is" is right there. Pick a key chord only for an app that drops them; a plain Return or ⌘ Return sends the message in most apps.</p></div>
               <select class="field" bind:value={s.paragraph_key} onchange={() => save("Paragraph breaks")} aria-label="Paragraph breaks">
-                <option value="Plain">Paste as is</option>
-                <option value="ShiftEnter">⇧ Return</option>
-                <option value="OptionEnter">⌥ Return</option>
-                <option value="CtrlJ">Control J</option>
-                <option value="CmdEnter">⌘ Return</option>
+                {#each BREAKS as [v, name]}<option value={v}>{name}</option>{/each}
               </select>
             </div>
             <div class="row">

@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Dixi pauses Music or Spotify while you dictate and resumes it afterwards.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Dixi records only while you hold the dictation key.</string>
   <key>LSUIElement</key>
