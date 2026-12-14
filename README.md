@@ -104,7 +104,8 @@ Settings: hotkey, dictation options, the two models and the permissions in one p
 
 Allow about 4 GB of free disk for the two models and the app. While Dixi runs, the models take
 about 3 GB of memory. On an 8 GB machine speech works, but cleanup is tight: the cleanup model
-competes with everything else you have open, and turning it off is a reasonable choice.
+competes with everything else you have open. Below 16 GB Dixi starts with Memory set to Light, which
+frees the cleanup model after 10 idle minutes; turning cleanup off is also a reasonable choice.
 
 ## Features
 
@@ -112,15 +113,17 @@ competes with everything else you have open, and turning it off is a reasonable 
 |---|---|
 | **Push to talk** | Hold fn (Right Ctrl on Linux and Windows), speak, release. A tone when recording starts and stops, and a small pill at the bottom of the screen shows your level. The text is pasted where your cursor is and stays on the clipboard. Press Return to send it to Claude. |
 | **Cleanup** | Fillers go, punctuation comes, "first... second... third" becomes a numbered list, and "take three, no I meant two" becomes "take two". It never answers a question you dictated; it only writes it down. |
-| **Raw mode** | Tray menu > untick *Clean up with AI* to paste exactly what was heard. |
+| **Raw mode** | Tray > *Settings* > untick *Clean up the text* to paste exactly what was heard. *Last heard* > *Paste it as spoken* swaps the last paste for what you said. |
 | **Board** | Every dictation: what was heard, what was pasted, and what the cleanup changed. Tray > *Open Dixi*. |
-| **Learn from a mistake** | Tray > *Correct last dictation…*, fix the text, press *Learn*. The fix applies to every future dictation. Or tell Claude: "dictation wrote Tyrone, I meant Tiran". |
-| **Custom dictionary** | Tray > *Words & corrections*: one name or term per line, spelled your way. |
-| **Your own cleanup rules** | Tray > *Rules*: edit the prompt (`~/voice-dictate/cleanup_prompt.md`) and run the 13 test cases against it. Tell it to write British English, keep every "um", or never make lists. |
-| **Toggle mode** | For long dictations: tray > *Tap to toggle*. Tap to start, tap to stop, Escape to cancel. |
-| **Settings** | Hotkey, cues, language (14, or auto-detect), clean or verbatim, paste or clipboard only, start at login. Stored in `~/voice-dictate/settings.toml`. |
-| **Runs on your GPU** | Metal on a Mac, CUDA or Vulkan on Windows and Linux, CPU when there is no GPU. About shows which one is in use and the device (for example "CUDA · NVIDIA GeForce RTX 4070"). A GPU build that cannot start the GPU falls back to the CPU and says why. Settings > GPU > Off forces the CPU in a GPU build. |
+| **Learn from a mistake** | Tray > *Last heard* > *Fix a word in it…*, fix the text, press *Learn this correction*. The fix applies to every future dictation. Or tell Claude: "dictation wrote Tyrone, I meant Tiran". |
+| **Custom dictionary** | Tray > *Settings* > *Words and corrections…*: one name or term per line, spelled your way. |
+| **Your own cleanup rules** | Tray > *Settings* > *Cleanup rules…*: edit the prompt (`~/voice-dictate/cleanup_prompt.md`) and run the 17 checks against it. Tell it to write British English, keep every "um", or never make lists. |
+| **Toggle mode** | For long dictations: tray > *Settings* > *Tap the key to start and stop*. Tap to start, tap to stop, Escape to cancel. |
+| **Settings** | Hotkey, cues, language (14, or auto-detect), clean or verbatim, paste or clipboard only, paragraph breaks, dictate in pieces, quiet other audio, memory (Keep ready or Light), the graphics card, the pill, start at login. Tray > *Settings* > *All settings…*; stored in `~/voice-dictate/settings.toml`. |
+| **Runs on your GPU** | Metal on a Mac, CUDA or Vulkan on Windows and Linux, CPU when there is no GPU. About shows which one is in use and the device (for example "CUDA · NVIDIA GeForce RTX 4070"). A GPU build that cannot start the GPU falls back to the CPU and says why. Settings > *Use the graphics card* > Off forces the CPU in a GPU build. |
 | **Spoken punctuation** | "new paragraph", "period", "comma", and emails as "name at domain dot com". |
+| **Paragraph breaks** | A new paragraph is pasted with a key press between the paragraphs, so a chat box starts a new line instead of sending. Settings > *Paragraph breaks*: ⌘ Return (the Mac default, which Claude Code takes in most terminals), ⇧ Return (the default elsewhere), ⌥ Return, Control J, or paste as is. |
+| **Dictate in pieces** | Start the next dictation within 20 seconds and it carries on the last one: the right space or line break, and lists keep their numbers. Settings > *Dictate in pieces*: Off, 10 s, 20 s or 1 min. |
 
 Tray icon: 🎙 ready · 🔴 recording · ⏳ transcribing.
 
@@ -145,14 +148,14 @@ Ask Claude first; the skill has a doctor that finds the broken piece and names t
 | Symptom | Fix |
 |---|---|
 | No tray icon | The app is not running: open Dixi (or `open -a Dixi`). On a notched Mac it may be hidden behind the notch; hide some other menu bar icons. |
-| Holding fn does nothing, no tone, no pill | System Settings > Privacy & Security > **Accessibility** (and Input Monitoring, if listed) > turn on Dixi. This permission resets after some macOS updates. The tray status line says "Accessibility needed" when it is missing. |
+| Holding fn does nothing, no tone, no pill | System Settings > Privacy & Security > **Accessibility** (and Input Monitoring, if listed) > turn on Dixi. This permission resets after some macOS updates. When it is missing the tray menu starts with *Allow Accessibility…*. |
 | fn also opens the emoji picker or Apple dictation | System Settings > Keyboard > *Press 🌐 key to* > **Do Nothing**. The installer sets this; log out and in if it did not stick. |
 | Tones and pill, but nothing pasted | System Settings > Privacy & Security > **Microphone** > turn on Dixi. Also quit any other dictation tool that listens for fn. |
 | Every dictation pastes twice | The old version is still loaded. Ask Claude to migrate, or run `scripts/install.sh --migrate`. |
 | Text lands in the wrong window | It pastes where the keyboard focus is. Click the terminal first; the text is still on the clipboard. |
-| It keeps misspelling a name | Tray > *Correct last dictation…* once, or ask Claude to teach it. |
-| Windows or Linux on CPU: cleanup takes seconds | Expected without a GPU. Tray > untick *Clean up with AI*, or install the CUDA or Vulkan build if you have a GPU (see "Which build do I download?"). |
-| GPU build, but About says CPU | The GPU could not be started, and About gives the reason. The usual ones are the next two rows. Also check that Settings > GPU is not Off. |
+| It keeps misspelling a name | Tray > *Last heard* > *Fix a word in it…* once, or ask Claude to teach it. |
+| Windows or Linux on CPU: cleanup takes seconds | Expected without a GPU. Tray > *Settings* > untick *Clean up the text*, or install the CUDA or Vulkan build if you have a GPU (see "Which build do I download?"). |
+| GPU build, but About says CPU | The GPU could not be started, and About gives the reason. The usual ones are the next two rows. Also check that Settings > *Use the graphics card* is not Off. |
 | CUDA build: "driver too old" or "insufficient driver" | Update the NVIDIA driver to version 525 or later (`nvidia-smi` shows the version), then restart Dixi. Or install the Vulkan build instead. |
 | Vulkan build: "Vulkan not found" or no device | Install the GPU's Vulkan driver. On Linux: `sudo apt install libvulkan1 mesa-vulkan-drivers` (NVIDIA cards use the NVIDIA driver), and `vulkaninfo --summary` should list your GPU. On Windows, install the latest driver from the GPU maker. Or install the CPU build. |
 | Linux: hotkey or paste flaky | Wayland limits global hotkeys and synthetic keystrokes. Log in with an X11 session; the text is always on the clipboard. |

@@ -32,8 +32,40 @@ Never miss a press
   Bluetooth headset (that would drop it to call quality).
 - A cleanup that takes too long no longer holds your words back: Dixi pastes what it heard instead.
   If the speech engine stops answering it is restarted and your recordings are transcribed again.
-- While the models load, the pill and the menu say so and your words are kept until they are ready.
+- While the models load, the pill says so and your words are kept until they are ready.
 - On macOS the hotkey keeps working after the system pauses the key listener.
+
+The pill says what happened
+- When a dictation does not paste, the pill says why: too short, nothing heard, the microphone sent
+  silence, only filler words, cancelled, paste blocked (your words are on the clipboard), or pasted
+  without cleanup. Each comes with what to do about it.
+- While you speak, the pill shows live level bars and how long you have been recording.
+
+Dictate in pieces
+- A dictation started within 20 seconds of the last one carries it on: it is pasted with the right
+  space or line break, and the cleanup keeps its "and" or "or" and its list numbers. Settings >
+  "Dictate in pieces" sets the window (Off, 10 s, 20 s or 1 min).
+
+Paragraph breaks
+- Say "new paragraph" and the text gets a blank line. When pasting, Dixi presses a key between
+  paragraphs so the app in front starts a new line instead of sending the message: Settings >
+  "Paragraph breaks" (⌘ Return on a Mac, ⇧ Return elsewhere, or ⌥ Return, Control J, or paste as
+  is).
+
+Keep my words
+- The Board and the pill show how many edits each dictation got, and every edit names the rule that
+  made it. "That edit was wrong" takes it back (with Undo): it removes the correction pair behind it,
+  or tells Dixi to keep those words as spoken from now on.
+- "Paste as spoken" (tray > Last heard, and on the Board) replaces the last paste with what you
+  actually said, without the cleanup.
+- Removing a saved pair in Words takes effect at once, with Undo, and Words lists the edits you
+  asked Dixi to keep as spoken.
+
+A shorter tray menu
+- "Last heard" opens the last dictation, wrapped on short lines, with Fix a word in it, Paste it
+  again and Paste it as spoken.
+- One Settings flyout holds hold or tap, cleanup, quiet audio, Words, Rules and All settings. The
+  top of the menu is used only when the models or Accessibility are missing.
 
 Memory and battery
 - New setting, Memory: Keep ready, or Light. Light frees the cleanup model after 10 idle minutes and
@@ -42,15 +74,6 @@ Memory and battery
 - Dixi uses about half the memory it did with both models ready, and no longer wakes up while idle.
 - About shows how much memory Dixi is using on this machine.
 
-Keep my words
-- The board and the pill show how many edits each dictation got, and every edit names the rule that
-  made it. "That edit was wrong" takes it back (with Undo): it removes the correction pair behind it,
-  or tells Dixi to keep those words as spoken from now on.
-- "Paste as spoken (no cleanup)" in the menu and on the board replaces the last paste with what you
-  actually said.
-- Removing a saved pair in Words takes effect at once, with Undo, and Words lists the edits you
-  asked Dixi to keep as spoken.
-
 Runs on your GPU on Windows and Linux
 - Windows and Linux releases now come in three builds: CUDA for NVIDIA cards with 6 GB or more,
   Vulkan for any other GPU, and CPU. Speech and cleanup both run on the GPU in the GPU builds.
@@ -58,21 +81,13 @@ Runs on your GPU on Windows and Linux
   `install.sh --gpu cuda|vulkan|cpu` chooses another. The README says which file to download by hand.
 - About shows where the models run, for example "CUDA · NVIDIA GeForce RTX 4070". A GPU build that
   cannot start the GPU (a driver that is too old, no Vulkan driver) runs on the CPU and says why.
-- The doctor names the installed build and warns when a GPU build is running on the CPU.
+- In a GPU build, Settings > "Use the graphics card" > Off keeps both models on the processor.
+- The doctor names the installed build and where the models run, and warns, with the reason, when a
+  GPU build is running on the CPU.
 
-The pill says what happened
-- When a dictation does not paste, the pill and the menu say why: too short, nothing heard, the
-  microphone sent silence, only filler words, cancelled, paste blocked (your words are on the
-  clipboard), or pasted without cleanup. Each comes with what to do about it.
-- While you speak, the pill shows live level bars and how long you have been recording.
-
-Dictate in pieces
-- A dictation started within 20 seconds of the last one carries it on: it is pasted with the right
-  space or line break, and the cleanup keeps its "and" or "or" and its list numbers. Settings >
-  Dictation > "Dictate in pieces" sets the window (Off, 10 s, 20 s or 1 min).
-
-- Setup: the permission rows refresh the moment you come back from System Settings and say
-  "then come back" while waiting; Input Monitoring is marked optional.
+Setup
+- The permission rows refresh the moment you come back from System Settings and say "then come
+  back" while waiting; Input Monitoring is marked optional.
 
 ## 0.1.1 · 2026-12-14
 

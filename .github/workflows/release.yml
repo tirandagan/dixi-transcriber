@@ -40,6 +40,21 @@ jobs:
       release_id: ${{ steps.draft.outputs.id }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      # tauri names the bundles after tauri.conf.json's version, and the publish check looks for the
+      # tag's: a tag pushed before the version bump would build for hours and then fail. The release
+      # body is the version's CHANGELOG section, so that has to exist too.
+      - name: The tag matches the app version and CHANGELOG.md
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          ver="${TAG#v}"
+          conf=$(jq -r .version app/src-tauri/tauri.conf.json)
+          cargo=$(sed -nE 's/^version = "([^"]+)".*/\1/p' app/src-tauri/Cargo.toml | head -1)
+          [ "$conf" = "$ver" ] || { echo "::error::tauri.conf.json version is $conf, the tag is $TAG"; exit 1; }
+          [ "$cargo" = "$ver" ] || { echo "::error::Cargo.toml version is $cargo, the tag is $TAG"; exit 1; }
+          [ -n "$(bash scripts/release-notes.sh "$TAG")" ] || { echo "::error::CHANGELOG.md has no '## $ver' section"; exit 1; }
       - name: Create the draft release (or reuse it on a re-run)
         id: draft
         env:

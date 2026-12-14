@@ -1,7 +1,7 @@
 #!/bin/bash
 # dixi-transcriber end-to-end test of the Dixi app.
 #   test.sh                   quick checks (about 5 s)
-#   test.sh --full            also runs the 13 cleanup-prompt regression cases (about 30 s)
+#   test.sh --full            also runs the 17 cleanup-prompt regression checks (under a minute)
 #   test.sh --wait-dictation  app without a self-test command: waits up to 90 s for you to dictate
 #                             once, then shows what was heard and what was pasted
 # Exit 0 when every automated check passes. The microphone path can only be tested by a person.
@@ -70,7 +70,7 @@ app_test() {
   if [ "$FULL" = 1 ]; then
     echo "-- cleanup prompt regression cases --"
     if app_supports --eval; then limit 600 "$APP_BIN" --eval || flunk "eval cases failed"
-    else note "skipped: this app build has no --eval command. Run them in the app: Rules > Run eval."; fi
+    else note "skipped: this app build has no --eval command. Run them in the app: Rules > Run the 17 checks."; fi
   fi
 
   if [ "$fail" = 0 ]; then

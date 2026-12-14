@@ -56,6 +56,9 @@ vk_soft='	deviceType         = PHYSICAL_DEVICE_TYPE_CPU
 printf '%s\n' "$vk_discrete"   | vulkan_summary_has_gpu && r=yes || r=no; eq "vulkan discrete"  $r yes
 printf '%s\n' "$vk_integrated" | vulkan_summary_has_gpu && r=yes || r=no; eq "vulkan integrated" $r yes
 printf '%s\n' "$vk_soft"       | vulkan_summary_has_gpu && r=yes || r=no; eq "vulkan llvmpipe only" $r no
+# install.sh runs with pipefail: a match early in a long output must still count.
+(set -o pipefail; { printf '%s\n' "$vk_discrete"; seq 1 200000; } | vulkan_summary_has_gpu) && r=yes || r=no
+eq "vulkan match before more output, pipefail" $r yes
 
 # --- lspci --------------------------------------------------------------------------------------
 eq "lspci AMD" "$(printf '00:02.0 Host bridge: Intel Corporation Device\n03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 33 [Radeon RX 7600]\n' | lspci_gpu)" \
@@ -73,6 +76,15 @@ eq "no backend"        "$(selftest_backend '{"raw":"a","text":"cuda"}')" ""
 eq "metal spaced"      "$(selftest_backend '{"raw": "a", "backend": "Metal · Apple M5 Pro"}')" metal
 eq "detail string"     "$(selftest_backend_detail '{"backend":"Metal · Apple M5 Pro"}')" "Metal · Apple M5 Pro"
 eq "detail object"     "$(selftest_backend_detail '{"backend":{"kind":"Cpu","reason":"no Vulkan device"}}')" "Cpu · no Vulkan device"
+# What cli.rs prints (serde_json sorts the keys).
+app_gpu='{"asr_ms":38,"backend":"Cuda","backend_detail":null,"clean_ms":210,"device":"NVIDIA GeForce RTX 4070","fallback":null,"raw":"a","text":"A."}'
+app_cpu='{"asr_ms":74,"backend":"Cpu","backend_detail":"GPU turned off in Settings","clean_ms":933,"device":"Apple M5 Pro","raw":"a"}'
+app_none='{"backend":null,"backend_detail":null,"device":null,"raw":"a"}'
+eq "app json backend"  "$(selftest_backend "$app_gpu")" cuda
+eq "app json detail"   "$(selftest_backend_detail "$app_gpu")" "CUDA · NVIDIA GeForce RTX 4070"
+eq "app json fallback" "$(selftest_backend "$app_cpu")" cpu
+eq "app json reason"   "$(selftest_backend_detail "$app_cpu")" "CPU · Apple M5 Pro · GPU turned off in Settings"
+eq "app json null"     "$(selftest_backend "$app_none")" ""
 
 # --- the remembered build ---------------------------------------------------------------------
 DATA="$TMP/data"; BUILD_FILE="$DATA/installed-build.txt"
@@ -88,6 +100,12 @@ APP_PATH=/usr/bin/dixi
 eq "the .deb is cpu"    "$(installed_variant)" cpu
 OS=mac; eq "mac is metal" "$(installed_variant)" metal
 OS=$real_os
+
+# --- --update never downgrades ---------------------------------------------------------------
+version_newer 0.2.1 0.2.0 && r=yes || r=no;  eq "0.2.1 newer than 0.2.0"  $r yes
+version_newer 0.10.0 0.9.1 && r=yes || r=no; eq "0.10.0 newer than 0.9.1" $r yes
+version_newer 0.2.0 0.2.0 && r=yes || r=no;  eq "same version not newer"  $r no
+version_newer 0.1.1 0.2.0 && r=yes || r=no;  eq "older not newer"         $r no
 
 # --- install.sh arguments -----------------------------------------------------------------------
 bash "$SKILL_DIR/scripts/install.sh" --gpu rocm >/dev/null 2>&1; eq "--gpu rocm refused" $? 2

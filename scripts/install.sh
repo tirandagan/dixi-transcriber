@@ -93,12 +93,12 @@ resolve_release() {
   REL_VERSION=${REL_TAG#v}
   REL_ASSET=$(asset_name "$REL_VERSION" "$VARIANT")
   if [ "$VARIANT" = cuda ] || [ "$VARIANT" = vulkan ]; then
-    if ! printf '%s\n' "$names" | grep -qxF "$REL_ASSET" && printf '%s\n' "$names" | grep -qxF "$(asset_name "$REL_VERSION" cpu)"; then
+    if ! grep -qxF "$REL_ASSET" <<<"$names" && grep -qxF "$(asset_name "$REL_VERSION" cpu)" <<<"$names"; then
       left "release $REL_TAG has no $VARIANT build; installing the CPU build instead"
       VARIANT=cpu; REL_ASSET=$(asset_name "$REL_VERSION" cpu)
     fi
   fi
-  if ! printf '%s\n' "$names" | grep -qxF "$REL_ASSET"; then
+  if ! grep -qxF "$REL_ASSET" <<<"$names"; then
     printf '   ! release %s has no %s. Assets: %s\n' "$REL_TAG" "$REL_ASSET" "$(printf '%s ' $names)"
     return 1
   fi
@@ -168,10 +168,10 @@ place_linux_app() {  # source AppImage, version
   did "installed $APP_PATH ($VARIANT build)"
   if [ "$VARIANT" = cuda ] && ! nvidia-smi >/dev/null 2>&1; then
     left "the CUDA build needs the NVIDIA driver (nvidia-smi does not answer); until then Dixi runs on the CPU"
-  elif [ "$VARIANT" = vulkan ] && ! ldconfig -p 2>/dev/null | grep -q 'libvulkan\.so\.1'; then
+  elif [ "$VARIANT" = vulkan ] && ! has_lib 'libvulkan\.so\.1'; then
     left "the Vulkan build needs the Vulkan loader: sudo apt install libvulkan1 mesa-vulkan-drivers; until then Dixi runs on the CPU"
   fi
-  if ! { ldconfig -p 2>/dev/null | grep -q 'libfuse.so.2'; }; then
+  if ! has_lib 'libfuse\.so\.2'; then
     left "AppImages need FUSE 2: sudo apt install libfuse2 (Ubuntu 22.04: libfuse2; 24.04: libfuse2t64)"
   fi
 }
@@ -228,6 +228,8 @@ else
     fi
   elif app_installed && [ "$installed_ver" = "$REL_VERSION" ] && { [ "$OS" = mac ] || [ "$VARIANT" = "$INSTALLED_VARIANT" ]; }; then
     skip "app $installed_ver is the release version${VARIANT:+ ($VARIANT build)}"
+  elif app_installed && [ -z "$WANT_VERSION" ] && [ "$variant_change" = 0 ] && [ -n "$installed_ver" ] && version_newer "$installed_ver" "$REL_VERSION"; then
+    skip "app $installed_ver is newer than the release $REL_VERSION; kept (--version $REL_VERSION installs the release)"
   else
     echo "   downloading $REL_ASSET ($REL_TAG)..."
     file=$(download_asset) || die "download failed: https://github.com/$REPO/releases/download/$REL_TAG/$REL_ASSET"

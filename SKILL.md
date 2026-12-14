@@ -49,8 +49,8 @@ never redo work that is already done or guess at what is broken.
    the installed build (Metal, cpu, cuda, vulkan) and runs the app's `--selftest` once to read the
    backend it really uses (5 to 20 s; `--quick` skips it). A GPU build running on the CPU is a
    `warn` with the app's reason. macOS
-   permissions cannot be read by a script; the doctor says so, and the app's tray status line shows
-   "Accessibility needed" when one is missing.
+   permissions cannot be read by a script; the doctor says so. When Accessibility is missing the
+   app's tray menu starts with *Allow Accessibility…* and its tooltip says "Accessibility needed".
 2. **Install or repair:** `bash ~/.claude/skills/dixi-transcriber/scripts/install.sh`
    - Idempotent: each step checks first and prints `=` for already done, `+` for done now, `?` for
      something it left alone on purpose.
@@ -76,8 +76,8 @@ never redo work that is already done or guess at what is broken.
      `--purge-legacy` also deletes the old Python env, server files and Hugging Face model copies
      (~5 GB). Without `--migrate` the app is not started while the old module is loaded (both would
      answer fn). Ask before migrating.
-3. **Verify:** `bash ~/.claude/skills/dixi-transcriber/scripts/test.sh` (add `--full` for the 13
-   cleanup regression cases). With the app it checks the app is running, the data files and both
+3. **Verify:** `bash ~/.claude/skills/dixi-transcriber/scripts/test.sh` (add `--full` for the 17
+   cleanup regression checks). With the app it checks the app is running, the data files and both
    models, and transcribes a test clip through the app's `--selftest` command when the build has
    one. Builds without it cannot be driven by a script: run `test.sh --wait-dictation`, ask the user
    to dictate one sentence while it waits, and it shows what was heard and what was pasted.
@@ -115,19 +115,24 @@ seconds on a CPU). Both models move to the GPU in the GPU builds.
 
 ## The app, briefly
 
-- **Tray menu** (menu bar icon; 🎙 ready, 🔴 recording, ⏳ transcribing on macOS): status line,
-  the last dictation, *Correct last dictation…*, *Paste again*, *Clean up with AI*, *Hold to talk* /
-  *Tap to toggle*, *Pause dictation*, *Open Dixi*, *Words & corrections*, *Rules*,
-  *Settings*, and *Download models…* or *Grant Accessibility…* when needed.
+- **Tray menu** (menu bar icon; 🎙 ready, 🔴 recording, ⏳ transcribing on macOS; the tooltip
+  is the status): *Download the models…* or *Allow Accessibility…* at the top only when needed;
+  *Last heard* (the last dictation, *Fix a word in it…*, *Paste it again*, *Paste it as spoken*);
+  *Pause listening for the key*; *Open Dixi*; *Settings* (*Hold the key to talk* / *Tap the key to
+  start and stop*, *Clean up the text*, *Quiet other audio while I talk*, *Words and
+  corrections…*, *Cleanup rules…*, *All settings…*); *About Dixi*; *Quit Dixi*.
 - **Windows:** Board (every dictation: what was heard, what was pasted, what changed, with a teach
   panel), Words & corrections (dictionary and learned pairs), Rules (edit `cleanup_prompt.md` and run
-  the regression cases), Settings (hotkey, hold or toggle, cues, language, cleanup on/off, clean or
-  verbatim, paste or clipboard only, pill, start at login), Onboarding (first launch: permissions,
+  the regression cases), Settings (hotkey, hold or toggle, cleanup on/off, clean or verbatim, paragraph
+  breaks, language, paste or clipboard only, dictate in pieces, cues, quiet other audio, pill,
+  memory, the graphics card in a GPU build, start at login), Onboarding (first launch: permissions,
   model download, a test recording). The pill is the small floating window while recording.
 - **Settings live in** `~/voice-dictate/settings.toml`. Prefer the Settings window; hand edits apply
   after restarting the app. Keys: `hotkey.key` (`fn`, `right_ctrl`, `right_alt`, `f13`...), `mode`
-  (`Hold`/`Toggle`), `cues`, `language` (`en`, `auto`, or one of 14 codes), `cleanup`,
-  `transcript_style` (`Clean`/`Verbatim`), `paste`, `pill`, `autostart`, `onboarded`.
+  (`Hold`/`Toggle`), `cues`, `quiet_others`, `language` (`en`, `auto`, or one of 14 codes),
+  `cleanup`, `transcript_style` (`Clean`/`Verbatim`), `paste`, `paragraph_key` (`CmdEnter`,
+  `ShiftEnter`, `OptionEnter`, `CtrlJ`, `Plain`), `pill`, `autostart`, `onboarded`, `memory`
+  (`Ready`/`Light`), `gpu` (`Auto`/`Off`), `join_seconds` (dictate in pieces; `0` = off).
 - Log: `~/voice-dictate/app.log`.
 
 ## When the user says something is wrong
@@ -139,7 +144,7 @@ macOS update, Microphone never granted, or the app not running.
 GPU symptoms (Linux and Windows):
 
 - **GPU build, but the doctor or About says CPU.** Read the reason in the doctor's `warn` line or in
-  About. Check Settings > GPU is not Off (`gpu = "Off"` in settings.toml forces the CPU). Then the
+  About. Check Settings > *Use the graphics card* is not Off (`gpu = "Off"` in settings.toml forces the CPU). Then the
   two cases below.
 - **CUDA driver too old** (reason mentions the driver version or "insufficient driver"). The CUDA
   build needs NVIDIA driver 525 or later; `nvidia-smi` shows the installed one. Update the driver
@@ -164,15 +169,14 @@ should be offered the moment the user complains about a misspelling:
   say "it got my name wrong", read the last `text` in `~/voice-dictate/history.jsonl` to find the
   wrong spelling, confirm the right one, then teach. Report the JSON it prints: `corrections` are the
   exact `wrong -> right` pairs stored, `terms` the names and emails added to the dictionary.
-- **From the app:** tray > *Correct last dictation…* opens the Board with the teach panel; the user
-  edits the text and presses Learn.
+- **From the app:** tray > *Last heard* > *Fix a word in it…* opens the Board with the teach panel;
+  the user edits the text and presses *Learn this correction*.
 
 What happens next: the pairs land in `~/voice-dictate/corrections.txt` and are applied as exact,
 case-insensitive replacements to every future transcript before and after the model; the model also
 sees them in its prompt as "known mishearings" so it generalizes; new names go to `dictionary.txt`.
 teach.sh writes the files directly (Python 3 standard library) and asks the app to reload when the
-build has a `--reload` command; otherwise it says so, and the user picks Rules > Reload or restarts
-the app.
+build has a `--reload` command; otherwise it says so, and the user restarts the app.
 
 Speech models hear what they hear: a name that is misheard the same way every time is exactly what
 corrections fix; one that is misheard differently every time needs the speaker to say it more
@@ -183,14 +187,14 @@ tiran@example.com; a correction pair fixes the domain spelling.
 
 | Want to change | Where |
 |---|---|
-| Hotkey, hold vs toggle, cues, paste, pill | Settings window (or `settings.toml`, then restart) |
+| Hotkey, hold vs toggle, cues, paste, paragraph breaks, pill | Settings window (or `settings.toml`, then restart) |
 | Spelling of names and jargon | Words & corrections, or `dictionary.txt` |
 | Cleanup behaviour | Rules window (edits `cleanup_prompt.md`, runs the cases) |
 | Language, verbatim vs clean, cleanup on/off | Settings window |
 
 Prompt and dictionary length cost nothing per dictation: the prompt's attention state is cached once,
-so only output length affects latency. When changing the prompt, run the regression cases (Rules >
-Run eval, or `test.sh --full`) and make sure the "must not be answered" cases still pass. The default
+so only output length affects latency. When changing the prompt, run the regression checks (Rules >
+Run the 17 checks, or `test.sh --full`) and make sure the "must not be answered" cases still pass. The default
 prompt shipped to new installs is `assets/cleanup_prompt.txt` in this skill.
 
 ## Reporting back

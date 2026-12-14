@@ -37,16 +37,16 @@ Useful commands and places:
   `xattr -dr com.apple.quarantine /Applications/Dixi.app`, or right-click > Open once.
 
 ### Holding fn does nothing: no tone, the pill never appears
-- **Accessibility not granted** (on some macOS versions Input Monitoring too). The tray status line
-  says "Accessibility needed". System Settings > Privacy & Security > Accessibility > enable Dixi;
-  tray > *Grant Accessibility…* opens the pane. After a macOS update or an app reinstall
+- **Accessibility not granted** (on some macOS versions Input Monitoring too). The tray menu starts
+  with *Allow Accessibility…* (its tooltip says "Accessibility needed"). System Settings > Privacy &
+  Security > Accessibility > enable Dixi; tray > *Allow Accessibility…* opens the pane. After a macOS update or an app reinstall
   the permission can silently reset; if the switch is already on, turn it off and on, then restart
   the app. A rebuilt or replaced app sometimes needs to be removed from the list (–) and added again.
-- **Dictation is paused.** Tray > *Pause dictation* is ticked.
-- **Models are missing or still downloading.** The status line shows "Models downloading 41%".
-  Wait, or tray > *Download models…*; the doctor names a partial file.
+- **Dictation is paused.** The tray menu shows *Resume listening for the key*; pick it.
+- **Models are missing or still downloading.** The tray tooltip shows "Models downloading 41%".
+  Wait, or tray > *Download the models…*; the doctor names a partial file.
 - **Another dictation tool holds fn.** Quit it.
-- **Pill turned off.** Settings > *Show the pill*. Dictation still works without it; listen for the tones.
+- **Pill turned off.** Settings > *Floating pill*. Dictation still works without it; listen for the tones.
 - **External keyboard without a Globe/fn key.** Settings > Hotkey > press the new key (Right Option,
   Right Ctrl, F13...).
 
@@ -74,9 +74,9 @@ Useful commands and places:
 
 ### It wrote X when I said Y, or keeps misspelling a name
 - The Board shows `heard` (speech model) and `pasted` (after cleanup) side by side. If heard is
-  already wrong, the speech model misheard: teach a correction (tray > *Correct last dictation…*, or
+  already wrong, the speech model misheard: teach a correction (tray > *Last heard* > *Fix a word in it…*, or
   `scripts/teach.sh "wrong" "right"`), or speak slower. If heard is right and pasted is wrong, fix the
-  cleanup: add the term in Words & corrections, or adjust the rules in Rules and run the cases.
+  cleanup: add the term in Words and corrections, or adjust the rules in Cleanup rules and run the checks.
 
 ### Linux
 - **Wayland:** global hotkeys and synthetic keystrokes are restricted, so the hotkey and auto-paste
