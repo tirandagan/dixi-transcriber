@@ -98,12 +98,37 @@ quit_app() {
   pkill -f "$APP_NAME.app/Contents/MacOS/" 2>/dev/null; sleep 1
 }
 
+# macOS ties a permission grant to the signature of the build it was granted to. Builds are
+# ad-hoc signed, so an older copy's Accessibility, Input Monitoring and Microphone entries show as
+# on for the new one yet do nothing. Every install therefore removes the old app, its login item
+# and those entries, and the new version asks for them again on first launch.
+remove_old_mac_app() {
+  quit_app
+  local plist
+  for plist in "$HOME/Library/LaunchAgents/$BUNDLE_ID.plist" "$HOME/Library/LaunchAgents/$APP_NAME.plist"; do
+    [ -f "$plist" ] || continue
+    launchctl bootout "gui/$(id -u)" "$plist" >/dev/null 2>&1
+    rm -f "$plist" && did "removed the login item $(basename "$plist")"
+  done
+  local old
+  for old in "/Applications/$APP_NAME.app" "$HOME/Applications/$APP_NAME.app"; do
+    [ -d "$old" ] || continue
+    rm -rf "$old" && did "removed the old app at $old"
+  done
+  local service reset=""
+  for service in Accessibility ListenEvent Microphone; do
+    tccutil reset "$service" "$BUNDLE_ID" >/dev/null 2>&1 && reset="$reset${reset:+, }$service"
+  done
+  [ -n "$reset" ] && did "cleared the old permission entries ($reset); the new version asks again"
+  return 0
+}
+
 place_mac_app() {  # source .app
   local dest="/Applications/$APP_NAME.app"
   [ -w /Applications ] || dest="$HOME/Applications/$APP_NAME.app"
   mkdir -p "$(dirname "$dest")"
-  quit_app
-  rm -rf "$dest" && ditto "$1" "$dest" || die "could not copy the app to $dest"
+  remove_old_mac_app
+  ditto "$1" "$dest" || die "could not copy the app to $dest"
   # Builds are not notarized yet: without this Gatekeeper refuses to open a downloaded copy.
   xattr -dr com.apple.quarantine "$dest" 2>/dev/null
   APP_PATH="$dest"

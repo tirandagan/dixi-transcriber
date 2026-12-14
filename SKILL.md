@@ -57,6 +57,9 @@ never redo work that is already done or guess at what is broken.
      the app. First launch opens the setup window. Warn the user that the download takes several
      minutes; run it in the background if the session allows.
    - `--update` replaces the app when the release is newer. `--version 0.2.0` picks a release.
+   - On macOS every install or update first removes the old app, its login item and its permission
+     entries (grants are tied to the build's signature, and a stale entry looks on but does nothing),
+     so after an update the user grants Accessibility and Microphone again. Say so before running it.
    - `--from-source` builds from `app/` instead (needs Rust and Node 20; ~250 MB of node_modules,
      ~4 GB of build output, 10 to 20 minutes the first time). Use it on Intel Macs, ARM Linux, or
      before the first release exists.
