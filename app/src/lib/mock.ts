@@ -59,7 +59,7 @@ let prompt = "# Cleanup rules\n\n" + seedPrompt;
 const fresh = params.has("fresh");
 let settings: Settings = {
   hotkey: { key: "fn", modifiers: [], label: "fn" }, mode: "Hold", cues: true, quiet_others: true, language: "en", cleanup: true, transcript_style: "Clean",
-  paste: true, pill: true, autostart: true, onboarded: !fresh,
+  paste: true, pill: true, autostart: true, onboarded: !fresh, memory: "Ready",
 };
 const GB = 1024 ** 3;
 const SIZES = { Asr: 528 * 1024 ** 2, Llm: 2.5 * GB };
@@ -180,9 +180,14 @@ const EVAL_OUT: [string, string, string | null][] = [
 
 export const mockApi: Api = {
   async get_status() { return status(); },
+  // measured on an M5 Pro: 447 MB with the cleanup model ready, 172 MB with it freed
+  async get_footprint() { return { bytes: llm === "Loaded" ? 447e6 : 172e6, ram: 16 * GB }; },
   async get_settings() { return { ...settings, hotkey: copyKey(settings.hotkey) }; },
   async set_settings(s) {
     settings = { ...s, hotkey: copyKey(s.hotkey) };
+    // Light frees an idle cleanup model; Ready loads it back
+    if (s.memory === "Light" && llm === "Loaded") llm = "Present";
+    else if (s.memory === "Ready" && llm === "Present") llm = "Loaded";
     statusChanged();
     return mockApi.get_settings();
   },

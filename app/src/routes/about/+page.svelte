@@ -1,7 +1,39 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { api, bytesLabel, type Footprint, type Memory } from "$lib/api";
+  import { live } from "$lib/app.svelte";
 
   let version = $state("");
+  let footprint = $state<Footprint | null>(null);
+  let memory = $state<Memory | null>(null);
+
+  async function measure() {
+    try {
+      footprint = await api.get_footprint();
+    } catch {
+      footprint = null;
+    }
+  }
+
+  // Re-read when the cleanup model is freed or loaded, and every few seconds while this page is open.
+  $effect(() => {
+    void live.status?.llm;
+    measure();
+  });
+
+  onMount(() => {
+    api.get_settings().then((s) => (memory = s.memory)).catch(() => {});
+    const timer = window.setInterval(measure, 5000);
+    return () => window.clearInterval(timer);
+  });
+
+  const llmState = $derived.by(() => {
+    const s = live.status?.llm;
+    if (s === "Loaded") return "in memory";
+    if (s === "Loading") return "loading";
+    if (s === "Present") return "freed until the next press";
+    return "not loaded";
+  });
 
   onMount(async () => {
     try {
@@ -81,6 +113,16 @@
     <p class="why">Nothing you say leaves your computer. Both models run locally, and there is no account, no server and no telemetry.</p>
   </section>
 
+  <section class="panel" aria-labelledby="mem-h">
+    <h2 id="mem-h">On this machine</h2>
+    <dl class="mem" aria-live="polite">
+      <div><dt class="label">Memory in use</dt><dd class="num">{footprint?.bytes != null ? bytesLabel(footprint.bytes) : "—"}{footprint?.ram != null ? ` of ${Math.round(footprint.ram / 2 ** 30)} GB` : ""}</dd></div>
+      <div><dt class="label">Mode</dt><dd>{memory === "Light" ? "Light" : memory === "Ready" ? "Keep ready" : "—"}</dd></div>
+      <div><dt class="label">Cleanup model</dt><dd>{llmState}</dd></div>
+    </dl>
+    <p class="why">The same figure as Activity Monitor's Memory column. The 2.5 GB of model weights are read from disk on demand and not counted in it. Change the mode in Settings.</p>
+  </section>
+
   {#each GROUPS as [title, items]}
     <section class="panel" aria-labelledby={"g-" + title}>
       <h2 id={"g-" + title}>{title}</h2>
@@ -151,6 +193,18 @@
   }
   h2 {
     font: 600 16px/1.3 var(--sans);
+  }
+  .mem {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 12px;
+  }
+  .mem dt {
+    margin-bottom: 4px;
+  }
+  .mem dd {
+    font-size: 15px;
   }
   .credits {
     list-style: none;

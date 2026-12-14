@@ -193,6 +193,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
+            commands::get_footprint,
             commands::get_settings,
             commands::set_settings,
             commands::list_history,

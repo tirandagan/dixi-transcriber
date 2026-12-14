@@ -189,7 +189,11 @@ pub fn spawn_loop(app: AppHandle, rx: Receiver<Msg>) {
             let mut world = AppWorld { app, recorder: Recorder::new(), cues: Cues::new(), quiet: Quiet::default() };
             let mut core = Core::default();
             loop {
-                match rx.recv_timeout(core.wait()) {
+                let received = match core.wait(Instant::now()) {
+                    Some(wait) => rx.recv_timeout(wait),
+                    None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                };
+                match received {
                     Ok(msg) => core.handle(&mut world, msg, Instant::now()),
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => return,
@@ -221,6 +225,8 @@ trait World {
     fn restore(&mut self);
     /// Hands a recording to the engine; its answers come back as `Msg::Engine(seq, ..)`.
     fn submit(&mut self, seq: u64, job: Job);
+    /// Key down: in Light mode the engine reloads a freed cleanup model meanwhile.
+    fn prewarm(&mut self);
     fn models_loading(&self) -> bool;
     fn engine_busy_for(&self) -> Option<Duration>;
     fn restart_engine(&mut self) -> Result<(), String>;
@@ -280,6 +286,9 @@ impl World for AppWorld {
             let _ = tx.send(Msg::Engine(seq, r));
         });
         shared.engine.send(EngineMsg::Dictate { job, reply });
+    }
+    fn prewarm(&mut self) {
+        self.shared().engine.send(EngineMsg::Prewarm);
     }
     fn models_loading(&self) -> bool {
         self.shared().models_loading()
@@ -347,14 +356,16 @@ struct Core {
 }
 
 impl Core {
-    /// How long the loop may sleep before the next `tick`.
-    fn wait(&self) -> Duration {
+    /// How long the loop may sleep before the next `tick`: the level-meter period while
+    /// recording, the deadline check while dictations are in progress, until a Pasted/Error
+    /// banner expires, or (None) until the next message, so an idle app does not wake.
+    fn wait(&self, now: Instant) -> Option<Duration> {
         if self.rec.is_some() {
-            LEVEL_EVERY
+            Some(LEVEL_EVERY)
         } else if !self.queue.is_empty() {
-            PENDING_EVERY
+            Some(PENDING_EVERY)
         } else {
-            Duration::from_millis(200)
+            self.banner.as_ref().map(|(_, until)| until.saturating_duration_since(now))
         }
     }
 
@@ -455,6 +466,8 @@ impl Core {
 
     fn start(&mut self, w: &mut impl World, at: Instant) -> bool {
         let settings = w.settings();
+        // Light mode: reload the cleanup model while the user speaks (a no-op when it is loaded).
+        w.prewarm();
         match w.mic_start() {
             Ok(()) => {
                 if settings.cues {
@@ -662,6 +675,7 @@ mod tests {
         shown: Vec<(String, Option<String>)>,
         sounds: Vec<Sound>,
         warm: Vec<bool>,
+        prewarms: usize,
         next_pcm: f32,
     }
 
@@ -696,6 +710,9 @@ mod tests {
         fn restore(&mut self) {}
         fn submit(&mut self, seq: u64, job: Job) {
             self.submitted.push((seq, job));
+        }
+        fn prewarm(&mut self) {
+            self.prewarms += 1;
         }
         fn models_loading(&self) -> bool {
             self.loading
@@ -950,5 +967,25 @@ mod tests {
         done(&mut c, &mut w, 0, "testing", t0 + TEST_SECONDS + ms(100));
         assert!(w.pasted.is_empty());
         assert_eq!(answer.recv().ok().and_then(|r| r.ok()).map(|o| o.text), Some("testing".into()));
+    }
+
+    #[test]
+    fn idle_loop_sleeps_until_a_message_and_a_press_prewarms() {
+        let (mut c, mut w) = (Core::default(), Fake::default());
+        let t0 = Instant::now();
+        assert_eq!(c.wait(t0), None, "an idle app wakes only for a message");
+        key(&mut c, &mut w, Down, t0);
+        assert_eq!(w.prewarms, 1);
+        assert_eq!(c.wait(t0), Some(LEVEL_EVERY));
+        key(&mut c, &mut w, Up, t0 + ms(1000));
+        assert_eq!(c.wait(t0 + ms(1000)), Some(PENDING_EVERY));
+        done(&mut c, &mut w, 0, "words", t0 + ms(1100));
+        // Pasted: wake once, when the banner expires.
+        let now = Instant::now();
+        assert!(c.wait(now).is_some_and(|d| d > Duration::ZERO && d <= PASTED_FOR));
+        assert_eq!(c.wait(now + PASTED_FOR), Some(Duration::ZERO));
+        c.tick(&mut w, now + PASTED_FOR);
+        assert_eq!(last_shown(&w).0, "idle");
+        assert_eq!(c.wait(now + PASTED_FOR), None);
     }
 }

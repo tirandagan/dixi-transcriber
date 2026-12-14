@@ -16,6 +16,7 @@ function on<T, P = T>(event: string, pick: (payload: P) => T) {
 
 const tauriApi: Api = {
   get_status: () => invoke("get_status"),
+  get_footprint: () => invoke("get_footprint"),
   get_settings: () => invoke("get_settings"),
   set_settings: (settings) => invoke("set_settings", { settings }),
   list_history: (limit, offset, filter = null) => invoke("list_history", { limit, offset, filter }),
@@ -62,6 +63,11 @@ export function modelLabel(s: ModelStatus): string {
 
 export function modelReady(s: ModelStatus): boolean {
   return s === "Present" || s === "Loaded" || s === "Loading";
+}
+
+/** "447 MB", "2.9 GB". */
+export function bytesLabel(n: number): string {
+  return n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
 }
 
 export function pct(bytes: number, total: number): number {

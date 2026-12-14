@@ -63,6 +63,29 @@ pub enum Style {
     Verbatim,
 }
 
+/// What the cleanup model does between dictations. `Ready` keeps it in memory (every cleanup is
+/// fast); `Light` frees it after `LIGHT_IDLE` without a dictation and loads it again when the key
+/// goes down, so the load overlaps the speaking.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Memory {
+    Ready,
+    Light,
+}
+
+/// How long Light mode keeps the cleanup model after the last dictation.
+pub const LIGHT_IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+impl Memory {
+    /// The default for a machine with `ram` bytes installed: Light under 16 GB, Ready otherwise
+    /// (and when the size is unknown).
+    pub fn for_ram(ram: Option<u64>) -> Memory {
+        match ram {
+            Some(bytes) if bytes < 16 << 30 => Memory::Light,
+            _ => Memory::Ready,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -79,6 +102,9 @@ pub struct Settings {
     pub pill: bool,
     pub autostart: bool,
     pub onboarded: bool,
+    /// Detected from the installed RAM when the file has no value (first run, or a file written
+    /// before this setting), then kept.
+    pub memory: Memory,
 }
 
 impl Default for Settings {
@@ -95,6 +121,7 @@ impl Default for Settings {
             pill: true,
             autostart: true,
             onboarded: false,
+            memory: Memory::for_ram(crate::models::total_ram()),
         }
     }
 }
@@ -151,6 +178,31 @@ mod tests {
         chord.hotkey = Hotkey { key: "key_b".into(), modifiers: vec!["shift".into(), "meta".into()] };
         save(&dir, &chord).unwrap();
         assert_eq!(load(&dir).hotkey, chord.hotkey);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn memory_default_follows_installed_ram() {
+        const GB: u64 = 1 << 30;
+        assert_eq!(Memory::for_ram(Some(8 * GB)), Memory::Light);
+        assert_eq!(Memory::for_ram(Some(16 * GB - 1)), Memory::Light);
+        assert_eq!(Memory::for_ram(Some(16 * GB)), Memory::Ready);
+        assert_eq!(Memory::for_ram(Some(36 * GB)), Memory::Ready);
+        assert_eq!(Memory::for_ram(None), Memory::Ready);
+    }
+
+    #[test]
+    fn memory_round_trips_and_old_files_get_the_detected_value() {
+        let dir = std::env::temp_dir().join(format!("vd-settings-mem-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.toml"), "cues = true\n").unwrap();
+        assert_eq!(load(&dir).memory, Memory::for_ram(crate::models::total_ram()));
+        std::fs::write(dir.join("settings.toml"), "memory = \"Light\"\n").unwrap();
+        assert_eq!(load(&dir).memory, Memory::Light);
+        let mut s = Settings::default();
+        s.memory = Memory::Ready;
+        save(&dir, &s).unwrap();
+        assert_eq!(load(&dir).memory, Memory::Ready);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

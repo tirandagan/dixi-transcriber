@@ -6,6 +6,8 @@ export type Style = "Clean" | "Verbatim";
 export type ChangeSource = "Correction" | "Dictionary" | "Cleanup";
 export type PermState = "Granted" | "Denied" | "Unknown" | "NotNeeded";
 export type ModelKind = "Asr" | "Llm";
+/** Ready keeps the cleanup model in memory; Light frees it after 10 idle minutes and reloads it on key-down. */
+export type Memory = "Ready" | "Light";
 
 /** `modifiers`: any of "ctrl" | "alt" | "shift" | "meta" (left/right folded). `label` is derived by
  *  the core ("⇧⌘B", "fn", "Ctrl+Shift+B") and ignored when sent back. */
@@ -23,7 +25,11 @@ export interface Settings {
   pill: boolean;
   autostart: boolean;
   onboarded: boolean;
+  memory: Memory;
 }
+
+/** This process's footprint (Activity Monitor's Memory column) and the installed RAM, in bytes. */
+export interface Footprint { bytes: number | null; ram: number | null }
 
 export interface Change { from: string; to: string; source: ChangeSource }
 
@@ -91,6 +97,7 @@ export type Unlisten = () => void;
 /** Everything the UI can ask of the core. `api.ts` picks the Tauri or the mock implementation. */
 export interface Api {
   get_status(): Promise<Status>;
+  get_footprint(): Promise<Footprint>;
   get_settings(): Promise<Settings>;
   set_settings(settings: Settings): Promise<Settings>;
   list_history(limit: number, offset: number, filter?: string | null): Promise<HistoryEntry[]>;

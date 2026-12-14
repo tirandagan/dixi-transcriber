@@ -72,7 +72,7 @@ pub fn apply_settings(app: &AppHandle, new: Settings) -> Result<Settings, String
             h.set_key(new.hotkey.clone());
         }
     }
-    if (old.language.as_str(), old.transcript_style, old.cleanup) != (new.language.as_str(), new.transcript_style, new.cleanup) {
+    if (old.language.as_str(), old.transcript_style, old.cleanup, old.memory) != (new.language.as_str(), new.transcript_style, new.cleanup, new.memory) {
         shared.engine.send(EngineMsg::SetSettings(new.clone()));
     }
     if old.autostart != new.autostart || old.onboarded != new.onboarded {
@@ -155,6 +155,19 @@ async fn engine_call<T>(shared: &SharedState, make: impl FnOnce(oneshot::Sender<
 #[tauri::command]
 pub fn get_status(app: AppHandle) -> Result<Status, String> {
     Ok(status(&app))
+}
+
+/// The About screen's memory readout: this process's footprint (Activity Monitor's Memory column)
+/// and the installed RAM, in bytes; null where the OS does not say.
+#[derive(Serialize, Clone)]
+pub struct Footprint {
+    pub bytes: Option<u64>,
+    pub ram: Option<u64>,
+}
+
+#[tauri::command]
+pub fn get_footprint() -> Result<Footprint, String> {
+    Ok(Footprint { bytes: crate::models::process_footprint(), ram: crate::models::total_ram() })
 }
 
 #[tauri::command]
