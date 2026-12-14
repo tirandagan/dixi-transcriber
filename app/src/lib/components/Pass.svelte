@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { api, type HistoryEntry, type LearnResult } from "$lib/api";
-  import { hhmmss, day, todayStr, secs, scan, learnSummary } from "$lib/board";
+  import { api, editsLabel, type Change, type HistoryEntry, type LearnResult } from "$lib/api";
+  import { hhmmss, day, todayStr, secs, scan, learnSummary, keptPhrase } from "$lib/board";
   import { tick } from "svelte";
   import Becomes from "./Becomes.svelte";
 
@@ -12,14 +12,33 @@
     onlearned,
   }: { entry: HistoryEntry; seq: number; latest: boolean; onclose: () => void; onlearned?: () => void } = $props();
 
-  const SOURCE = { Correction: "your corrections", Dictionary: "your dictionary", Cleanup: "the cleanup rules" } as const;
+  /** Where an edit came from, naming the rule when the core traced one. */
+  function source(c: Change): string {
+    const rule = c.rule?.replace(" -> ", " → ");
+    if (c.source === "Correction") return rule ? `your correction ${rule}` : "your corrections";
+    if (c.source === "Dictionary") return rule ? `your dictionary: ${rule}` : "your dictionary";
+    if (c.source === "SoundAlike") return rule ? `sounds like ${rule}, in your dictionary` : "a name that sounds alike";
+    return "the cleanup model";
+  }
+  /** What "That edit was wrong" will do, said before the click. */
+  function undoes(c: Change): string {
+    return c.source === "Correction" || (c.source === "Dictionary" && !c.rule)
+      ? "Removes the correction pair behind this edit"
+      : "Keeps these words as spoken next time";
+  }
+
+  // Per change (by index): the learn entry "That edit was wrong" recorded, and whether it was undone.
+  type Verdict = { entry: HistoryEntry; undone: boolean };
+  let verdicts = $state<Record<number, Verdict>>({});
+  let pending = $state<number | null>(null);
+  let rejectError = $state("");
 
   let editing = $state(false);
   let draft = $state("");
   let busy = $state(false);
   let error = $state("");
   let learned = $state<LearnResult | null>(null);
-  let flash = $state<"" | "copied" | "pasted">("");
+  let flash = $state<"" | "copied" | "pasted" | "spoken">("");
   let editor = $state<HTMLTextAreaElement>();
 
   // A different row resets the pass.
@@ -31,8 +50,51 @@
       learned = null;
       error = "";
       flash = "";
+      verdicts = {};
+      rejectError = "";
     }
   });
+
+  async function reject(i: number, c: Change) {
+    pending = i;
+    rejectError = "";
+    try {
+      verdicts[i] = { entry: await api.reject_change($state.snapshot(c)), undone: false };
+    } catch (e) {
+      rejectError = `Could not take that edit back: ${e}`;
+    } finally {
+      pending = null;
+    }
+  }
+
+  async function undoReject(i: number) {
+    const v = verdicts[i];
+    pending = i;
+    rejectError = "";
+    try {
+      const removed = v.entry.removed?.[0];
+      const kept = v.entry.kept?.[0];
+      if (removed) {
+        const [w, r] = removed.split("->").map((x) => x.trim());
+        await api.restore_correction(w, r);
+      } else if (kept) {
+        const [f, t = ""] = kept.split("->").map((x) => x.trim());
+        await api.forget_kept(f, t);
+      }
+      v.undone = true;
+    } catch (e) {
+      rejectError = `Could not undo: ${e}`;
+    } finally {
+      pending = null;
+    }
+  }
+
+  function verdictText(v: Verdict): string {
+    const removed = v.entry.removed?.[0];
+    if (removed) return v.undone ? `Restored ${removed.replace(" -> ", " → ")}.` : `Removed ${removed.replace(" -> ", " → ")} from your corrections.`;
+    const kept = v.entry.kept?.[0] ?? "";
+    return v.undone ? "Undone. The edit may happen again." : `Next time ${keptPhrase(kept)} is kept as spoken.`;
+  }
 
   const isLearn = $derived(entry.mode === "learn");
   // Real microphone levels when the entry recorded them; otherwise an abstract scan block keyed from the id.
@@ -75,7 +137,17 @@
     await api.paste_again();
     show("pasted");
   }
-  function show(f: "copied" | "pasted") {
+  async function pasteSpoken() {
+    error = "";
+    try {
+      await api.paste_as_spoken();
+      show("spoken");
+    } catch (e) {
+      error = `Could not paste as spoken: ${e}`;
+    }
+  }
+  const spokenAlready = $derived(entry.mode === "raw" && entry.fallback === "user");
+  function show(f: "copied" | "pasted" | "spoken") {
     flash = f;
     setTimeout(() => (flash = ""), 1400);
   }
@@ -91,6 +163,7 @@
     if (r === "empty") return "The cleanup returned nothing.";
     if (r === "runaway") return "The cleanup ran on far longer than what was said.";
     if (r === "duplicated") return "The cleanup repeated itself.";
+    if (r === "user") return "You pasted it again as spoken.";
     return `The cleanup failed (${r}).`;
   }
 
@@ -126,17 +199,19 @@
   </div>
 
   {#if isLearn}
-    <section class="seg">
-      <h3 class="label">Pasted</h3>
-      <p class="text">{entry.pasted}</p>
-    </section>
-    <section class="seg">
-      <h3 class="label">Corrected to</h3>
-      <p class="text">{entry.corrected}</p>
-    </section>
+    {#if entry.pasted != null}
+      <section class="seg">
+        <h3 class="label">Pasted</h3>
+        <p class="text">{entry.pasted}</p>
+      </section>
+      <section class="seg">
+        <h3 class="label">Corrected to</h3>
+        <p class="text">{entry.corrected}</p>
+      </section>
+    {/if}
     <section class="seg ok">
       <h3 class="label">{learnSummary(entry)}</h3>
-      {#if entry.corrections?.length || entry.terms?.length}
+      {#if entry.corrections?.length || entry.terms?.length || entry.removed?.length || entry.kept?.length || entry.unkept?.length}
         <ul class="changes">
           {#each entry.corrections ?? [] as c}
             {@const [a, b] = arrow(c)}
@@ -144,6 +219,16 @@
           {/each}
           {#each entry.terms ?? [] as t}
             <li><b>{t}</b><span class="src">added to your dictionary</span></li>
+          {/each}
+          {#each entry.removed ?? [] as c}
+            {@const [a, b] = arrow(c)}
+            <li><span>{a}</span><Becomes /><span>{b}</span><span class="src">removed from your corrections</span></li>
+          {/each}
+          {#each entry.kept ?? [] as k}
+            <li><b>{keptPhrase(k)}</b><span class="src">kept as spoken; the cleanup is told not to change it</span></li>
+          {/each}
+          {#each entry.unkept ?? [] as k}
+            <li><span>{keptPhrase(k)}</span><span class="src">no longer kept</span></li>
           {/each}
         </ul>
       {/if}
@@ -159,15 +244,29 @@
 
     {#if entry.changes.length}
       <section class="seg hot">
-        <h3 class="label">Changed</h3>
+        <h3 class="label">Changed · {editsLabel(entry.changes.length)}</h3>
         <ul class="changes">
-          {#each entry.changes as c}
+          {#each entry.changes as c, i}
+            {@const v = verdicts[i]}
             <li>
-              <span class="from">{c.from}</span><Becomes /><b>{c.to}</b>
-              <span class="src">from {SOURCE[c.source]}</span>
+              <span class="from">{c.from || "(nothing)"}</span><Becomes /><b>{c.to || "(removed)"}</b>
+              <span class="src">from {source(c)}</span>
+              {#if v}
+                <span class="verdict" aria-live="polite">
+                  {verdictText(v)}
+                  {#if !v.undone}
+                    <button class="link" onclick={() => undoReject(i)} disabled={pending !== null}>Undo</button>
+                  {/if}
+                </span>
+              {:else if !spokenAlready}
+                <button class="link wrong" title={undoes(c)} onclick={() => reject(i, c)} disabled={pending !== null}>
+                  {pending === i ? "Taking it back…" : "That edit was wrong"}
+                </button>
+              {/if}
             </li>
           {/each}
         </ul>
+        {#if rejectError}<p class="err" role="alert">{rejectError}</p>{/if}
       </section>
     {:else if entry.fallback}
       <section class="seg">
@@ -234,6 +333,12 @@
               <button class="btn btn-quiet" onclick={pasteAgain}>{flash === "pasted" ? "Pasted" : "Paste again"}</button>
             {/if}
           </div>
+          {#if latest && entry.changes.length && !spokenAlready}
+            <button class="btn btn-quiet wide" onclick={pasteSpoken} title="Paste what was heard, with your corrections, without the cleanup">
+              {flash === "spoken" ? "Pasted as spoken" : "Paste as spoken (no cleanup)"}
+            </button>
+          {/if}
+          {#if error}<p class="err" role="alert">{error}</p>{/if}
         {/if}
       </div>
     {/if}
@@ -374,6 +479,34 @@
     font: 500 11px/1.4 var(--mono);
     letter-spacing: 0.06em;
     color: var(--muted);
+  }
+  .link {
+    font: 500 12px/1.4 var(--sans);
+    color: var(--text);
+    text-decoration: underline;
+    text-decoration-color: var(--line-strong);
+    text-underline-offset: 3px;
+    transition: color 160ms var(--ease), text-decoration-color 160ms var(--ease);
+  }
+  .link:hover:not(:disabled) {
+    text-decoration-color: currentColor;
+  }
+  .link:disabled {
+    color: var(--muted);
+  }
+  .link.wrong {
+    color: var(--muted);
+  }
+  .link.wrong:hover:not(:disabled) {
+    color: var(--text);
+  }
+  .verdict {
+    flex-basis: 100%;
+    font-size: 12px;
+    color: var(--ok);
+  }
+  .verdict .link {
+    margin-left: 6px;
   }
   .note {
     margin-top: 8px;

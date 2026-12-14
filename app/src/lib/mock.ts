@@ -2,7 +2,7 @@
 // In-memory only; reload the page to reset. `window.__mock` exposes a few triggers for review.
 import type {
   Api, Change, DictationStateEvent, EvalCase, HistoryEntry, Hotkey, LearnResult, ModelProgress,
-  ModelStatus, Outcome, Permissions, Settings, Status,
+  ModelStatus, Outcome, Permissions, PillNote, Settings, Status,
 } from "./types";
 import { hotkeyLabel } from "./hotkey";
 import seed from "./mock-history.json";
@@ -55,11 +55,12 @@ let corrections: [string, string][] = [
   ["tarandagan.com", "tirandagan.com"],
 ];
 let prompt = "# Cleanup rules\n\n" + seedPrompt;
+let kept: [string, string][] = [];
 
 const fresh = params.has("fresh");
 let settings: Settings = {
   hotkey: { key: "fn", modifiers: [], label: "fn" }, mode: "Hold", cues: true, quiet_others: true, language: "en", cleanup: true, transcript_style: "Clean",
-  paste: true, pill: true, autostart: true, onboarded: !fresh,
+  paste: true, pill: true, autostart: true, onboarded: !fresh, memory: "Ready",
 };
 const GB = 1024 ** 3;
 const SIZES = { Asr: 528 * 1024 ** 2, Llm: 2.5 * GB };
@@ -105,7 +106,7 @@ function applyCorrections(text: string): { text: string; changes: Change[] } {
     const re = new RegExp(`\\b${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi");
     if (re.test(out)) {
       out = out.replace(re, to);
-      changes.push({ from, to, source: "Correction" });
+      changes.push({ from, to, source: "Correction", rule: `${from} -> ${to}` });
     }
   }
   return { text: out, changes };
@@ -122,6 +123,38 @@ function learnPairs(pasted: string, corrected: string): [string, string][] {
   const from = a.slice(s, ea + 1).join(" ").replace(/[.,!?;:]+$/, "");
   const to = b.slice(s, eb + 1).join(" ").replace(/[.,!?;:]+$/, "");
   return from && to && from !== to ? [[from, to]] : [];
+}
+
+/** A learn line for a rule taken back or restored (the core writes these in engine.rs `unlearn`). */
+function learnLine(fields: Partial<HistoryEntry>): HistoryEntry {
+  const entry: HistoryEntry = {
+    id: newId(), ts: nowTs(), raw: "", text: "", mode: "learn", fallback: null, asr_ms: 0, clean_ms: 0,
+    acknowledged: true, changes: [], ...fields,
+  };
+  history.push(entry);
+  emit("history-added", entry);
+  emit("learned", { corrections: entry.corrections ?? [], terms: [] });
+  return entry;
+}
+
+const keptLine = (from: string, to: string) => `${from} -> ${to}`.trim();
+
+/** The pair behind a change: the one it names, or (older entries) a pair whose right side, or its
+ *  first word, was written here. */
+function pairFor(c: Change): [string, string] | null {
+  if (c.source === "Cleanup") return null;
+  const named = c.rule?.includes("->") ? (c.rule.split("->").map((s) => s.trim()) as [string, string]) : null;
+  if (named) return corrections.find(([a, b]) => a === named[0] && b === named[1]) ?? null;
+  if (c.rule) return null;
+  const to = c.to.toLowerCase();
+  return corrections.find(([, b]) => to.includes(b.toLowerCase()) || to.includes(b.split(" ")[0].toLowerCase())) ?? null;
+}
+
+function removePair(wrong: string, right: string): HistoryEntry {
+  const i = corrections.findIndex(([a, b]) => a === wrong && b === right);
+  if (i < 0) throw `"${wrong} -> ${right}" is no longer in your corrections`;
+  corrections.splice(i, 1);
+  return learnLine({ removed: [`${wrong} -> ${right}`] });
 }
 
 const SAMPLES = [
@@ -180,9 +213,14 @@ const EVAL_OUT: [string, string, string | null][] = [
 
 export const mockApi: Api = {
   async get_status() { return status(); },
+  // measured on an M5 Pro: 447 MB with the cleanup model ready, 172 MB with it freed
+  async get_footprint() { return { bytes: llm === "Loaded" ? 447e6 : 172e6, ram: 16 * GB }; },
   async get_settings() { return { ...settings, hotkey: copyKey(settings.hotkey) }; },
   async set_settings(s) {
     settings = { ...s, hotkey: copyKey(s.hotkey) };
+    // Light frees an idle cleanup model; Ready loads it back
+    if (s.memory === "Light" && llm === "Loaded") llm = "Present";
+    else if (s.memory === "Ready" && llm === "Present") llm = "Loaded";
     statusChanged();
     return mockApi.get_settings();
   },
@@ -198,6 +236,44 @@ export const mockApi: Api = {
     if (e) await navigator.clipboard?.writeText(e.text).catch(() => {});
   },
   async paste_again() { await wait(150); },
+  async paste_as_spoken() {
+    await wait(150);
+    const last = [...history].reverse().find((e) => e.mode !== "learn");
+    if (!last) throw "nothing dictated yet";
+    const spoken = applyCorrections(last.raw.trim());
+    if (!spoken.text || spoken.text === last.text.trim() || (last.mode === "raw" && last.fallback === "user")) {
+      throw "the last dictation was already pasted as spoken";
+    }
+    Object.assign(last, { text: spoken.text, mode: "raw", fallback: "user", acknowledged: true, changes: spoken.changes });
+    emit("history-updated", { ...last });
+    emit("pill-note", { text: "Pasted as spoken", tag: "NO CLEANUP" });
+    return spoken.text;
+  },
+  async reject_change(change) {
+    await wait(250);
+    const pair = pairFor(change);
+    if (pair) return removePair(pair[0], pair[1]);
+    if (!kept.some(([a, b]) => a === change.from && b === change.to)) kept = [...kept, [change.from, change.to] as [string, string]].slice(-30);
+    return learnLine({ kept: [keptLine(change.from, change.to)] });
+  },
+  async remove_correction(wrong, right) {
+    await wait(200);
+    return removePair(wrong, right);
+  },
+  async restore_correction(wrong, right) {
+    await wait(200);
+    const added = corrections.some(([a, b]) => a === wrong && b === right) ? [] : [`${wrong} -> ${right}`];
+    if (added.length) corrections.push([wrong, right]);
+    return learnLine({ corrections: added });
+  },
+  async get_kept() { return kept.map(([a, b]) => [a, b] as [string, string]); },
+  async forget_kept(from, to) {
+    await wait(200);
+    const before = kept.length;
+    kept = kept.filter(([a, b]) => !(a === from && b === to));
+    if (kept.length === before) throw `"${keptLine(from, to)}" is no longer kept`;
+    return learnLine({ unkept: [keptLine(from, to)] });
+  },
   async teach(pasted, corrected) {
     await wait(450);
     const pairs = learnPairs(pasted, corrected);
@@ -311,6 +387,8 @@ export const mockApi: Api = {
   },
   onAudioLevel: sub<number>("audio-level"),
   onHistoryAdded: sub<HistoryEntry>("history-added"),
+  onHistoryUpdated: sub<HistoryEntry>("history-updated"),
+  onPillNote: sub<PillNote>("pill-note"),
   onLearned: sub<LearnResult>("learned"),
   onModelProgress: sub<ModelProgress>("model-progress"),
   onStatusChanged: sub<Status>("status-changed"),
@@ -336,6 +414,7 @@ if (typeof window !== "undefined") {
   (window as unknown as { __mock: object }).__mock = {
     dictate,
     fallback: () => dictate({ raw: "write me a haiku about tuesday", fallback: "runaway" }),
+    spoken: () => mockApi.paste_as_spoken(),
     setState,
   };
 }

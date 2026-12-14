@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, hotkeyLabel, type Status } from "$lib/api";
+  import { api, hotkeyLabel, editsLabel, type PillNote, type Status } from "$lib/api";
 
   let phase = $state("Idle");
   let text = $state("");
@@ -8,6 +8,10 @@
   let detail = $state("");
   let level = $state(0);
   let status = $state<Status | null>(null);
+  // Edits in the dictation just pasted (its history line arrives just before "Pasted").
+  let edits = $state(0);
+  let note = $state<PillNote | null>(null);
+  let noteTimer: ReturnType<typeof setTimeout> | undefined;
 
   onMount(() => {
     document.documentElement.classList.add("pill");
@@ -15,21 +19,33 @@
       api.onDictationState((e) => {
         phase = e.state;
         detail = e.state === "Recording" || e.state === "Transcribing" ? (e.detail ?? "") : "";
+        if (e.state === "Recording") note = null;
         if (e.state === "Pasted") text = e.text ?? "";
         if (e.state !== "Recording") level = 0;
       }),
       api.onAudioLevel((rms) => (level = rms)),
+      api.onHistoryAdded((e) => {
+        if (e.mode !== "learn") edits = e.changes.length;
+      }),
+      api.onPillNote((n) => {
+        note = n;
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(() => (note = null), 1600);
+      }),
       api.onStatusChanged((v) => (status = v)),
     ];
     api.get_status().then((v) => (status = v));
     return () => subs.forEach((p) => p.then((un) => un()));
   });
 
-  const tone = $derived(phase === "Recording" ? "rec" : phase === "Transcribing" ? "hot" : phase === "Pasted" ? "ok" : "off");
+  const noting = $derived(note !== null && phase !== "Recording" && phase !== "Transcribing");
+  const tone = $derived(
+    phase === "Recording" ? "rec" : phase === "Transcribing" ? "hot" : phase === "Pasted" || noting ? "ok" : "off",
+  );
   const key = $derived(status ? hotkeyLabel(status.hotkey).toUpperCase() : "FN");
   const hint = $derived(status?.mode === "Toggle" ? `TAP ${key} TO STOP` : `RELEASE ${key}`);
   const line = $derived(
-    detail ? detail : phase === "Recording" ? "Listening…" : phase === "Transcribing" ? "Transcribing…" : phase === "Pasted" ? text || "Pasted" : phase === "Paused" ? "Paused" : "Ready",
+    noting ? note!.text : detail ? detail : phase === "Recording" ? "Listening…" : phase === "Transcribing" ? "Transcribing…" : phase === "Pasted" ? text || "Pasted" : phase === "Paused" ? "Paused" : "Ready",
   );
 </script>
 
@@ -43,8 +59,10 @@
   </span>
   {#if phase === "Recording"}
     <span class="tag hint">{hint}</span>
+  {:else if noting}
+    {#if note?.tag}<span class="tag">{note.tag}</span>{/if}
   {:else if phase === "Pasted"}
-    <span class="tag">PASTED</span>
+    <span class="tag">PASTED{edits ? ` · ${editsLabel(edits).toUpperCase()}` : ""}</span>
   {/if}
 </div>
 

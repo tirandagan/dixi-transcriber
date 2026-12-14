@@ -13,6 +13,10 @@
   let note = $state("");
   let busy = $state(false);
   let termList = $state<HTMLUListElement>();
+  /** Edits rejected from the Board ("That edit was wrong"): [heard, written]. */
+  let kept = $state<[string, string][]>([]);
+  /** The pair just removed, offered back until the next removal. */
+  let undoPair = $state<[string, string] | null>(null);
   let pairList = $state<HTMLUListElement>();
 
   const clean = (t: string[]) => t.map((s) => s.trim()).filter(Boolean);
@@ -22,7 +26,8 @@
   const pairsDirty = $derived(JSON.stringify(cleanPairs(pairs)) !== savedPairs);
 
   onMount(async () => {
-    const [t, p] = await Promise.all([api.get_dictionary(), api.get_corrections()]);
+    const [t, p, k] = await Promise.all([api.get_dictionary(), api.get_corrections(), api.get_kept()]);
+    kept = k;
     terms = t;
     pairs = p;
     savedTerms = JSON.stringify(clean(t));
@@ -48,6 +53,48 @@
     newWrong = newRight = "";
     await tick();
     pairList?.lastElementChild?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** A saved pair goes at once (file rewritten, rules reloaded, recorded in history), with an undo;
+   *  a pair added or edited here and not saved yet is only dropped from the list. */
+  async function removePair(i: number) {
+    const [a, b] = pairs[i].map((x) => x.trim());
+    const saved: [string, string][] = JSON.parse(savedPairs || "[]");
+    if (!saved.some(([x, y]) => x === a && y === b)) {
+      pairs.splice(i, 1);
+      return;
+    }
+    try {
+      await api.remove_correction(a, b);
+      pairs.splice(i, 1);
+      savedPairs = JSON.stringify(saved.filter(([x, y]) => !(x === a && y === b)));
+      undoPair = [a, b];
+    } catch (e) {
+      say(`Could not remove ${a} → ${b}: ${e}`);
+    }
+  }
+  async function restorePair() {
+    if (!undoPair) return;
+    const [a, b] = undoPair;
+    try {
+      await api.restore_correction(a, b);
+      pairs.push([a, b]);
+      savedPairs = JSON.stringify([...JSON.parse(savedPairs || "[]"), [a, b]]);
+      undoPair = null;
+      say(`Restored ${a} → ${b}.`);
+    } catch (e) {
+      say(`Could not restore ${a} → ${b}: ${e}`);
+    }
+  }
+  async function forget(i: number) {
+    const [f, t] = kept[i];
+    try {
+      await api.forget_kept(f, t);
+      kept.splice(i, 1);
+      say(`"${f || t}" is no longer kept as spoken.`);
+    } catch (e) {
+      say(`Could not change that: ${e}`);
+    }
   }
 
   async function saveTerms() {
@@ -128,7 +175,7 @@
             <input class="cell" bind:value={pairs[i][0]} aria-label="Correction {i + 1}, heard as" spellcheck="false" />
             <span class="arrow"><Becomes label={false} /></span>
             <input class="cell" bind:value={pairs[i][1]} aria-label="Correction {i + 1}, write as" spellcheck="false" />
-            <button class="rm" onclick={() => pairs.splice(i, 1)} aria-label="Remove correction {pairs[i][0]}">
+            <button class="rm" onclick={() => removePair(i)} aria-label="Remove correction {pairs[i][0]}" title="Remove now (you can undo)">
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
             </button>
           </li>
@@ -141,18 +188,46 @@
         <button class="btn btn-quiet" type="submit" disabled={!newWrong.trim() || !newRight.trim()}>Add</button>
       </form>
       <div class="foot">
-        <span class="label">{pairsDirty ? "Unsaved changes" : "Saved"}</span>
+        {#if undoPair}
+          <span class="undo" aria-live="polite">
+            Removed {undoPair[0]} → {undoPair[1]}
+            <button class="link" onclick={restorePair}>Undo</button>
+          </span>
+        {:else}
+          <span class="label">{pairsDirty ? "Unsaved changes" : "Saved"}</span>
+        {/if}
         <button class="btn btn-primary" onclick={savePairs} disabled={!pairsDirty}>Save corrections</button>
       </div>
     </section>
   </div>
+
+  {#if kept.length}
+    <section class="kept" aria-labelledby="kept-h">
+      <h2 id="kept-h">Kept as spoken <span class="num">{kept.length}</span></h2>
+      <p class="what">Edits you marked wrong on the Board. The cleanup is told to leave these words as you said them.</p>
+      <ul>
+        {#each kept as [from, to], i (from + "\u0000" + to)}
+          <li>
+            {#if !from}
+              <span class="k-not">never add</span><span class="k-from">{to}</span>
+            {:else}
+              <span class="k-from">{from}</span><span class="k-not">{to ? `not ${to}` : "never dropped"}</span>
+            {/if}
+            <button class="rm" onclick={() => forget(i)} aria-label="Stop keeping {from || to}">
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
 </div>
 
 <style>
   .page {
     height: 100%;
     display: grid;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto 1fr auto;
     gap: 20px;
     padding: 24px var(--gutter) 20px;
   }
@@ -286,6 +361,65 @@
     flex: 1;
     min-width: 0;
     font: 500 13px/1 var(--mono);
+  }
+  .undo {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .link {
+    margin-left: 6px;
+    font: 500 13px/1.4 var(--sans);
+    color: var(--text);
+    text-decoration: underline;
+    text-decoration-color: var(--line-strong);
+    text-underline-offset: 3px;
+  }
+  .link:hover {
+    text-decoration-color: currentColor;
+  }
+  .kept {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 18px;
+    align-items: baseline;
+    padding: 14px 20px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+  .kept h2 .num {
+    margin-left: 6px;
+    font: 500 12px/1 var(--mono);
+    color: var(--muted);
+  }
+  .kept ul {
+    grid-column: 1 / -1;
+    list-style: none;
+    padding: 0;
+    margin-top: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    max-height: 96px;
+    overflow-y: auto;
+  }
+  .kept li {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 4px 0 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    font: 500 12px/1 var(--mono);
+  }
+  .k-not {
+    color: var(--muted);
+  }
+  .kept .rm {
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
   }
   .foot {
     display: flex;

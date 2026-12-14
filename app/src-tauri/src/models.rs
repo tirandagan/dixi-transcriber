@@ -60,6 +60,60 @@ pub fn model_status(data_dir: &Path) -> (ModelStatus, ModelStatus) {
     (status_of(data_dir, spec(ModelKind::Asr)), status_of(data_dir, spec(ModelKind::Llm)))
 }
 
+/// This process's memory footprint in bytes: what Activity Monitor shows in its Memory column
+/// (macOS `phys_footprint`, which counts Metal buffers too); resident set size on Linux. None where
+/// it cannot be read.
+pub fn process_footprint() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+        let ptr = &mut info as *mut libc::rusage_info_v2 as *mut libc::rusage_info_t;
+        // SAFETY: RUSAGE_INFO_V2 writes exactly one rusage_info_v2 into the buffer.
+        let rc = unsafe { libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V2, ptr) };
+        if rc == 0 { Some(info.ri_phys_footprint) } else { None }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let status = fs::read_to_string("/proc/self/status").ok()?;
+        kib_field(&status, "VmRSS:")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// Installed RAM in bytes, None where it cannot be read.
+pub fn total_ram() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut bytes: u64 = 0;
+        let mut len = std::mem::size_of::<u64>();
+        // SAFETY: hw.memsize is a u64; `len` tells the kernel the buffer size.
+        let rc = unsafe {
+            libc::sysctlbyname(c"hw.memsize".as_ptr(), &mut bytes as *mut u64 as *mut libc::c_void, &mut len, std::ptr::null_mut(), 0)
+        };
+        if rc == 0 && bytes > 0 { Some(bytes) } else { None }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let info = fs::read_to_string("/proc/meminfo").ok()?;
+        kib_field(&info, "MemTotal:")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// `Name:   1234 kB` in a /proc file, in bytes.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn kib_field(text: &str, name: &str) -> Option<u64> {
+    let line = text.lines().find(|l| l.starts_with(name))?;
+    let kib: u64 = line[name.len()..].trim().trim_end_matches("kB").trim().parse().ok()?;
+    Some(kib * 1024)
+}
+
 fn part_path(path: &Path) -> PathBuf {
     let mut p = path.as_os_str().to_owned();
     p.push(".part");
@@ -149,6 +203,24 @@ mod tests {
         fs::write(model_path(&dir, ModelKind::Llm), b"abc").unwrap();
         assert!(matches!(model_status(&dir).1, ModelStatus::Failed(_)));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn proc_fields() {
+        let text = "Name:\tdixi\nVmRSS:\t  204800 kB\nMemTotal:       8000000 kB\n";
+        assert_eq!(kib_field(text, "VmRSS:"), Some(204_800 * 1024));
+        assert_eq!(kib_field(text, "MemTotal:"), Some(8_000_000 * 1024));
+        assert_eq!(kib_field(text, "VmSwap:"), None);
+    }
+
+    #[test]
+    fn footprint_and_ram_are_readable() {
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
+            let ram = total_ram().unwrap();
+            assert!(ram > 1 << 30);
+            let fp = process_footprint().unwrap();
+            assert!(fp > 0 && fp < ram);
+        }
     }
 
     #[test]
