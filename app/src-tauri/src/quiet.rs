@@ -3,8 +3,9 @@
 //! when the dictation ends. Only what we changed is undone: speakers that were already muted stay
 //! muted, and a player that was not playing is left alone.
 //!
-//! The work runs on its own thread so the key press is answered immediately. The mute waits a
-//! moment first, so the start cue is still heard.
+//! The work runs on its own threads so the dictation loop never waits on it: `osascript` can take
+//! a second, and the first time it addresses another app macOS holds it until the user answers the
+//! Automation prompt. The mute waits a moment first, so the start cue is still heard.
 
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -18,32 +19,40 @@ struct Undo {
 
 #[derive(Default)]
 pub struct Quiet {
+    /// The hush in flight (or done), not restored yet.
     pending: Option<JoinHandle<Undo>>,
+    /// The last restore; the next hush waits for it, so it never reads a state about to change.
+    restoring: Option<JoinHandle<()>>,
 }
 
 impl Quiet {
     /// Mutes and pauses in the background. Call once per dictation.
     pub fn hush(&mut self) {
         self.restore();
-        self.pending = Some(std::thread::spawn(|| {
+        let before = self.restoring.take();
+        self.pending = Some(std::thread::spawn(move || {
+            if let Some(r) = before {
+                let _ = r.join();
+            }
             std::thread::sleep(Duration::from_millis(150));
             platform::hush()
         }));
     }
 
-    /// Unmutes right away (so the stop cue is audible) and resumes the players a moment later.
+    /// Undoes the hush in the background: unmutes as soon as the hush is done (at once when it
+    /// already is, so the stop cue is audible) and resumes the players a moment later.
     pub fn restore(&mut self) {
         let Some(handle) = self.pending.take() else { return };
-        let Ok(undo) = handle.join() else { return };
-        if undo.unmute {
-            platform::unmute();
-        }
-        if !undo.resume.is_empty() {
-            std::thread::spawn(move || {
+        self.restoring = Some(std::thread::spawn(move || {
+            let Ok(undo) = handle.join() else { return };
+            if undo.unmute {
+                platform::unmute();
+            }
+            if !undo.resume.is_empty() {
                 std::thread::sleep(Duration::from_millis(250));
                 platform::resume(&undo.resume);
-            });
-        }
+            }
+        }));
     }
 }
 
