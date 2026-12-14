@@ -178,14 +178,15 @@
      and a two-layer shadow (a soft drop below, a hairline highlight on the edge). */
   .frame {
     position: fixed;
-    inset: 28px;
+    inset: 32px;
     display: grid;
     grid-template-rows: minmax(0, 1fr) auto;
     background: var(--board);
     border-radius: 18px;
+    /* The window ends 32px outside the frame on every side; the shadow stays within that. */
     box-shadow:
-      0 24px 48px -12px rgba(0, 0, 0, 0.7),
-      0 4px 14px rgba(0, 0, 0, 0.45),
+      0 8px 18px -4px rgba(0, 0, 0, 0.65),
+      0 2px 6px rgba(0, 0, 0, 0.4),
       inset 0 0 0 1px rgba(226, 232, 240, 0.1);
     overflow: hidden;
   }
