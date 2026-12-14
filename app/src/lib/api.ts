@@ -23,6 +23,12 @@ const tauriApi: Api = {
   acknowledge: (id) => invoke("acknowledge", { id }),
   copy_text: (id) => invoke("copy_text", { id }),
   paste_again: () => invoke("paste_again"),
+  paste_as_spoken: () => invoke("paste_as_spoken"),
+  reject_change: (change) => invoke("reject_change", { change }),
+  remove_correction: (wrong, right) => invoke("remove_correction", { wrong, right }),
+  restore_correction: (wrong, right) => invoke("restore_correction", { wrong, right }),
+  get_kept: () => invoke("get_kept"),
+  forget_kept: (from, to) => invoke("forget_kept", { from, to }),
   teach: (pasted, corrected) => invoke("teach", { pasted, corrected }),
   reload_rules: () => invoke("reload_rules"),
   get_dictionary: () => invoke("get_dictionary"),
@@ -45,6 +51,8 @@ const tauriApi: Api = {
   onDictationState: on("dictation-state", (p: DictationStateEvent) => ({ ...p, state: p.state.charAt(0).toUpperCase() + p.state.slice(1) })),
   onAudioLevel: on("audio-level", (p: { rms: number }) => p.rms),
   onHistoryAdded: on("history-added", (p: { entry: import("./types").HistoryEntry }) => p.entry),
+  onHistoryUpdated: on("history-updated", (p: { entry: import("./types").HistoryEntry }) => p.entry),
+  onPillNote: on("pill-note", (p: import("./types").PillNote) => p),
   onLearned: on("learned", (p: { result: import("./types").LearnResult }) => p.result),
   onModelProgress: on("model-progress", (p) => p),
   onStatusChanged: on("status-changed", (p: { status: import("./types").Status }) => p.status),
@@ -72,6 +80,11 @@ export function bytesLabel(n: number): string {
 
 export function pct(bytes: number, total: number): number {
   return total > 0 ? Math.min(100, Math.floor((bytes / total) * 100)) : 0;
+}
+
+/** "3 edits", "1 edit", "" for none. */
+export function editsLabel(n: number): string {
+  return n === 0 ? "" : n === 1 ? "1 edit" : `${n} edits`;
 }
 
 export function permLabel(p: PermState): string {

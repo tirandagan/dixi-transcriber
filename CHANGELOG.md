@@ -6,6 +6,34 @@ under **Unreleased** until it ships. Plain words, for the people who use the app
 
 ## Unreleased
 
+Never miss a press
+- Press the key again while the last dictation is still being transcribed and Dixi starts listening
+  at once. Dictations paste in the order you spoke them, and the pill says how many are still in
+  progress.
+- The microphone stays ready between dictations and keeps the moment just before you press, so the
+  first word is no longer clipped. It is released while Dixi is paused and is never held open on a
+  Bluetooth headset (that would drop it to call quality).
+- A cleanup that takes too long no longer holds your words back: Dixi pastes what it heard instead.
+  If the speech engine stops answering it is restarted and your recordings are transcribed again.
+- While the models load, the pill and the menu say so and your words are kept until they are ready.
+- On macOS the hotkey keeps working after the system pauses the key listener.
+
+Memory and battery
+- New setting, Memory: Keep ready, or Light. Light frees the cleanup model after 10 idle minutes and
+  loads it again the moment you press the key; a dictation that beats it is pasted as heard. Macs
+  with less than 16 GB of RAM start in Light.
+- Dixi uses about half the memory it did with both models ready, and no longer wakes up while idle.
+- About shows how much memory Dixi is using on this machine.
+
+Keep my words
+- The board and the pill show how many edits each dictation got, and every edit names the rule that
+  made it. "That edit was wrong" takes it back (with Undo): it removes the correction pair behind it,
+  or tells Dixi to keep those words as spoken from now on.
+- "Paste as spoken (no cleanup)" in the menu and on the board replaces the last paste with what you
+  actually said.
+- Removing a saved pair in Words takes effect at once, with Undo, and Words lists the edits you
+  asked Dixi to keep as spoken.
+
 - Setup: the permission rows refresh the moment you come back from System Settings and say
   "then come back" while waiting; Input Monitoring is marked optional.
 

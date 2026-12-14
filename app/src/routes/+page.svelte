@@ -3,7 +3,7 @@
   import { fly } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { onMount, tick } from "svelte";
-  import { api, hotkeyLabel, type HistoryEntry } from "$lib/api";
+  import { api, hotkeyLabel, editsLabel, type HistoryEntry } from "$lib/api";
   import { live } from "$lib/app.svelte";
   import { hhmm, day, todayStr, secs, rowState, taughtIds, learnSummary, type RowState } from "$lib/board";
   import Pass from "$lib/components/Pass.svelte";
@@ -67,6 +67,9 @@
         if (entries.some((x) => x.id === e.id)) return;
         entries = [e, ...entries];
       }),
+      api.onHistoryUpdated((e) => {
+        entries = entries.map((x) => (x.id === e.id ? e : x));
+      }),
       api.onLearned(() => load()),
     ];
     return () => subs.forEach((p) => p.then((un) => un()));
@@ -117,8 +120,8 @@
   }
   /** A learn row shows its first pair: what was pasted, and what it becomes. */
   function learnPair(e: HistoryEntry): [string, string] {
-    const c = e.corrections?.[0];
-    if (c) return c.split(" -> ") as [string, string];
+    const c = e.corrections?.[0] ?? e.removed?.[0] ?? e.kept?.[0] ?? e.unkept?.[0];
+    if (c) return c.split("->").map((x) => x.trim()) as [string, string];
     return [one(e.pasted ?? ""), one(e.corrected ?? "")];
   }
   function pasted(e: HistoryEntry): string {
@@ -188,7 +191,7 @@
                 {:else}
                   <span class="h">{heard(e)}</span>
                 {/if}
-                <span class="p">{pasted(e)}</span>
+                <span class="p">{#if e.mode !== "learn" && e.changes.length}<span class="ed num">{editsLabel(e.changes.length)}</span>{/if}{pasted(e)}</span>
                 <span class="k num r">{took(e)}</span>
                 <span class="s"><span class="stamp">{s}</span>{#if !e.acknowledged}<span class="sr-only"> (new, not yet looked at)</span>{/if}</span>
               </button>
@@ -387,6 +390,16 @@
   }
   .row.hot .s {
     color: var(--hot);
+  }
+  .ed {
+    margin-right: 10px;
+    font: 600 10px/1 var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--hot);
+  }
+  .row.muted .ed {
+    color: var(--muted);
   }
   .row.learn .h {
     color: var(--text);

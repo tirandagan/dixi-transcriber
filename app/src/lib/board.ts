@@ -57,12 +57,22 @@ export function rowState(e: HistoryEntry, taught: Set<string>): RowState {
 }
 
 export function learnSummary(e: HistoryEntry): string {
-  const c = e.corrections?.length ?? 0;
-  const t = e.terms?.length ?? 0;
+  const n = (k: "corrections" | "terms" | "removed" | "kept" | "unkept") => e[k]?.length ?? 0;
+  const s = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
+  if (n("removed")) return `Removed ${s(n("removed"), "correction")}`;
+  if (n("kept")) return `Kept ${s(n("kept"), "word")} as spoken`;
+  if (n("unkept")) return `Stopped keeping ${s(n("unkept"), "word")}`;
   const parts = [];
-  if (c) parts.push(`${c} correction${c === 1 ? "" : "s"}`);
-  if (t) parts.push(`${t} term${t === 1 ? "" : "s"}`);
+  if (n("corrections")) parts.push(s(n("corrections"), "correction"));
+  if (n("terms")) parts.push(s(n("terms"), "term"));
   return parts.length ? `Learned ${parts.join(", ")}` : "Nothing new to learn";
+}
+
+/** "for -> " reads as `"for"`, kept; "Tyrone -> Tiran" as `"Tyrone", not "Tiran"`. */
+export function keptPhrase(line: string): string {
+  const [from, to = ""] = line.split("->").map((x) => x.trim());
+  if (!from) return `nothing added (not "${to}")`;
+  return to ? `"${from}", not "${to}"` : `"${from}"`;
 }
 
 /** The scan block under the time when no level data was recorded: a barcode keyed from the entry id.

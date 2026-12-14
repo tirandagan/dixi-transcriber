@@ -6,7 +6,7 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::cleanup::EvalCase;
-use crate::engine::{EngineMsg, LearnResult, Outcome};
+use crate::engine::{Change, EngineMsg, LearnResult, Outcome, RuleEdit};
 use crate::models::{ModelKind, ModelStatus};
 use crate::permissions::Permissions;
 use crate::settings::{Hotkey, Mode, Settings};
@@ -238,6 +238,83 @@ pub fn paste_again(shared: State<'_, SharedState>) -> Result<(), String> {
     crate::paste::paste_text(&last.text, true)
 }
 
+/// What "Paste as spoken" pastes for an entry: the transcript as heard with only the correction
+/// pairs applied (names stay fixed), no cleanup. None when that is what was pasted already.
+pub fn spoken_text(e: &HistoryEntry, corrections: &[(String, String)]) -> Option<String> {
+    if e.mode == "learn" || (e.mode == "raw" && e.fallback.as_deref() == Some("user")) {
+        return None;
+    }
+    let spoken = crate::cleanup::apply_corrections(e.raw.trim(), corrections);
+    (!spoken.is_empty() && spoken != e.text.trim()).then_some(spoken)
+}
+
+/// Pastes the last dictation as spoken (see `spoken_text`), rewrites its history line
+/// (`mode: "raw"`, `fallback: "user"`), and has the pill say so. Used by the tray and the Board.
+pub fn paste_spoken(app: &AppHandle) -> Result<String, String> {
+    let shared = app.state::<SharedState>().inner().clone();
+    let last = shared.last.lock().unwrap().clone().ok_or("nothing dictated yet")?;
+    let corrections = shared.store.get_corrections()?;
+    let spoken = spoken_text(&last, &corrections).ok_or("the last dictation was already pasted as spoken")?;
+    crate::paste::paste_text(&spoken, shared.settings().paste)?;
+    let dictionary = shared.store.get_dictionary()?;
+    // Only pair edits remain; nothing here came from the sound-alike pass or the model.
+    let changes = crate::engine::diff_changes(&last.raw, &spoken, &corrections, &dictionary, &|_| true);
+    match shared.store.mark_spoken(&last.id, &spoken, &changes) {
+        Ok(entry) => {
+            *shared.last.lock().unwrap() = Some(entry.clone());
+            let _ = app.emit("history-updated", json!({ "entry": entry }));
+        }
+        Err(e) => log::warn!("paste as spoken: history not updated: {e}"),
+    }
+    let _ = app.emit("pill-note", json!({ "text": "Pasted as spoken", "tag": "NO CLEANUP" }));
+    crate::pill::flash(app);
+    crate::tray::refresh(app);
+    Ok(spoken)
+}
+
+#[tauri::command]
+pub fn paste_as_spoken(app: AppHandle) -> Result<String, String> {
+    paste_spoken(&app)
+}
+
+/// Runs one `RuleEdit` on the engine (file write, prompt rebuild, learn line) and tells the UI.
+async fn edit_rules(app: &AppHandle, edit: RuleEdit) -> Result<HistoryEntry, String> {
+    let shared = app.state::<SharedState>().inner().clone();
+    let entry = engine_call(&shared, move |reply| EngineMsg::Unlearn { edit, reply }).await?;
+    let _ = app.emit("history-added", json!({ "entry": entry }));
+    let result = LearnResult { corrections: entry.corrections.clone().unwrap_or_default(), terms: Vec::new() };
+    let _ = app.emit("learned", json!({ "result": result }));
+    Ok(entry)
+}
+
+/// "That edit was wrong": removes the correction pair behind `change`, or for an edit no pair
+/// made, keeps the words as spoken next time. Returns the learn entry (`removed` or `kept`).
+#[tauri::command]
+pub async fn reject_change(app: AppHandle, change: Change) -> Result<HistoryEntry, String> {
+    edit_rules(&app, RuleEdit::Reject(change)).await
+}
+
+#[tauri::command]
+pub async fn remove_correction(app: AppHandle, wrong: String, right: String) -> Result<HistoryEntry, String> {
+    edit_rules(&app, RuleEdit::RemovePair { wrong, right }).await
+}
+
+#[tauri::command]
+pub async fn restore_correction(app: AppHandle, wrong: String, right: String) -> Result<HistoryEntry, String> {
+    edit_rules(&app, RuleEdit::RestorePair { wrong, right }).await
+}
+
+/// Edits rejected from the Board, as [heard, written] (either may be empty).
+#[tauri::command]
+pub fn get_kept(shared: State<'_, SharedState>) -> Result<Vec<[String; 2]>, String> {
+    Ok(shared.store.get_kept()?.into_iter().map(|(a, b)| [a, b]).collect())
+}
+
+#[tauri::command]
+pub async fn forget_kept(app: AppHandle, from: String, to: String) -> Result<HistoryEntry, String> {
+    edit_rules(&app, RuleEdit::ForgetKept { from, to }).await
+}
+
 #[tauri::command]
 pub async fn teach(app: AppHandle, pasted: String, corrected: String) -> Result<LearnResult, String> {
     let shared = app.state::<SharedState>().inner().clone();
@@ -385,4 +462,29 @@ pub fn open_main(app: AppHandle, route: String) -> Result<(), String> {
 pub fn quit(app: AppHandle) -> Result<(), String> {
     app.exit(0);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(raw: &str, text: &str, mode: &str, fallback: Option<&str>) -> HistoryEntry {
+        HistoryEntry { raw: raw.into(), text: text.into(), mode: mode.into(), fallback: fallback.map(str::to_string), ..Default::default() }
+    }
+
+    #[test]
+    fn spoken_text_is_the_raw_transcript_with_pairs_only() {
+        let pairs = vec![("Tyrone the Gun".to_string(), "Tiran Dagan".to_string())];
+        // history #85: the model dropped "for"
+        let e = entry("fix it once and for all", "Fix it once and all.", "clean", None);
+        assert_eq!(spoken_text(&e, &pairs).as_deref(), Some("fix it once and for all"));
+        // names stay fixed
+        let e = entry("credit to Tyrone the Gun", "Credit to Tiran Dagan.", "clean", None);
+        assert_eq!(spoken_text(&e, &pairs).as_deref(), Some("credit to Tiran Dagan"));
+        // nothing to offer: same text, already spoken, a learn line, silence
+        assert_eq!(spoken_text(&entry("hello there", "hello there", "raw", None), &pairs), None);
+        assert_eq!(spoken_text(&entry("a b", "a b c", "raw", Some("user")), &pairs), None);
+        assert_eq!(spoken_text(&entry("", "x", "learn", None), &pairs), None);
+        assert_eq!(spoken_text(&entry("  ", "x", "clean", None), &pairs), None);
+    }
 }
