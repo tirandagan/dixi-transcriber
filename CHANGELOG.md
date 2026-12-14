@@ -10,8 +10,8 @@ under **Unreleased** until it ships. Plain words, for the people who use the app
   Paste as spoken; the status line is gone, and the top row appears only when the models or a
   permission are missing.
 - Paragraph breaks: a spoken "new paragraph" becomes a blank line (shipped cleanup prompt), and
-  when pasting, Dixi presses a key chord between paragraphs (Settings > Paragraph breaks: ⌘ Return
-  by default, or ⇧ Return, ⌥ Return, Control J, or paste as is) so the app in front gets a line
+  when pasting, Dixi presses a key chord between paragraphs (Settings > Paragraph breaks: paste as is by
+  default, since a paste keeps its blank lines in Claude Code; or ⇧ Return, ⌥ Return, Control J, ⌘ Return) so the app in front gets a line
   break rather than a sent message.
 
 - Tray menu reorganized: status and any action needed at the top; the last dictation with Fix / Paste

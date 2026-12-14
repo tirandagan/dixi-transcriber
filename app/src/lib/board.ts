@@ -7,11 +7,16 @@ export function parseTs(ts: string): Date {
   return new Date(ts.length <= 19 ? ts : ts.replace(/(\.\d{3})\d+/, "$1"));
 }
 
+/** "3:07 PM": the hours people say, not the 24-hour clock the file stores. */
 export function hhmm(ts: string): string {
-  return ts.slice(11, 16);
+  const h24 = Number(ts.slice(11, 13));
+  const h = h24 % 12 || 12;
+  return `${h}:${ts.slice(14, 16)} ${h24 < 12 ? "AM" : "PM"}`;
 }
 export function hhmmss(ts: string): string {
-  return ts.slice(11, 19);
+  const h24 = Number(ts.slice(11, 13));
+  const h = h24 % 12 || 12;
+  return `${h}:${ts.slice(14, 19)} ${h24 < 12 ? "AM" : "PM"}`;
 }
 export function day(ts: string): string {
   return ts.slice(0, 10);

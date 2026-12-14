@@ -2,7 +2,7 @@ const COMMANDS: &[&str] = &[
     "get_status", "get_settings", "set_settings", "list_history", "acknowledge", "copy_text",
     "paste_again", "teach", "reload_rules", "get_dictionary", "set_dictionary", "get_corrections",
     "set_corrections", "get_prompt", "set_prompt", "run_eval", "download_models", "check_permissions",
-    "open_permission_settings", "capture_hotkey", "test_recording", "set_paused", "open_main", "quit",
+    "open_permission_settings", "capture_hotkey", "test_recording", "set_paused", "open_main", "open_about", "delete_history", "clear_history", "quit",
 ];
 
 use std::path::{Path, PathBuf};

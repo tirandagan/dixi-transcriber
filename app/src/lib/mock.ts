@@ -59,7 +59,7 @@ let kept: [string, string][] = [];
 
 const fresh = params.has("fresh");
 let settings: Settings = {
-  hotkey: { key: "fn", modifiers: [], label: "fn" }, mode: "Hold", cues: true, quiet_others: true, language: "en", cleanup: true, transcript_style: "Clean", paragraph_key: "CmdEnter",
+  hotkey: { key: "fn", modifiers: [], label: "fn" }, mode: "Hold", cues: true, quiet_others: true, language: "en", cleanup: true, transcript_style: "Clean", paragraph_key: "Plain",
   paste: true, pill: true, autostart: true, onboarded: !fresh, memory: "Ready", gpu: "Auto", join_seconds: 20,
 };
 // `?gpu` previews a CUDA build: the Settings switch and an NVIDIA readout.
@@ -434,6 +434,22 @@ export const mockApi: Api = {
   },
   async set_paused(p) { setState({ state: p ? "Paused" : "Idle" }); },
   async open_main() {},
+  async delete_history(ids: string[]) {
+    const before = history.length;
+    for (let i = history.length - 1; i >= 0; i--) if (ids.includes(history[i].id)) history.splice(i, 1);
+    return before - history.length;
+  },
+  async clear_history() {
+    const n = history.length;
+    history.length = 0;
+    return n;
+  },
+  async onHistoryRemoved() {
+    return () => {};
+  },
+  async open_about() {
+    window.location.assign("/about");
+  },
   async quit() {},
 
   onDictationState: async (cb) => {

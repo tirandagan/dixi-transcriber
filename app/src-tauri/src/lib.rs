@@ -196,6 +196,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
+            commands::open_about,
+            commands::delete_history,
+            commands::clear_history,
             commands::get_footprint,
             commands::get_settings,
             commands::set_settings,

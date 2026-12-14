@@ -329,7 +329,7 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
         "words" => crate::commands::show_main(app, "/words"),
         "rules" => crate::commands::show_main(app, "/rules"),
         "settings" => crate::commands::show_main(app, "/settings"),
-        "about" => crate::commands::show_main(app, "/about"),
+        "about" => crate::commands::show_about(app),
         "download" => {
             crate::commands::start_download(app.clone());
             crate::commands::show_main(app, "/settings");

@@ -109,7 +109,9 @@ pub enum ParagraphKey {
 
 impl Default for ParagraphKey {
     fn default() -> Self {
-        if cfg!(target_os = "macos") { ParagraphKey::CmdEnter } else { ParagraphKey::ShiftEnter }
+        // A paste keeps its line breaks in Claude Code and most editors; a chord is for the apps
+        // where it does not (and ⌘ Return would send the message in a terminal).
+        ParagraphKey::Plain
     }
 }
 

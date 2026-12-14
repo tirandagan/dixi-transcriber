@@ -68,6 +68,36 @@ pub fn show_main(app: &AppHandle, route: &str) {
     let _ = win.set_focus();
 }
 
+/// The About panel: a small borderless window of its own (no title bar, no traffic lights; the
+/// page draws its own close button), opened from the tray and from the "?" in the main window.
+pub fn show_about(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("about") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        return;
+    }
+    let built = tauri::WebviewWindowBuilder::new(app, "about", tauri::WebviewUrl::App("/about".into()))
+        .title("About Dixi")
+        .inner_size(640.0, 720.0)
+        .resizable(false)
+        .decorations(false)
+        .center()
+        .build();
+    match built {
+        Ok(win) => {
+            let _ = win.set_focus();
+        }
+        Err(e) => log::error!("about window: {e}"),
+    }
+}
+
+#[tauri::command]
+pub fn open_about(app: AppHandle) -> Result<(), String> {
+    show_about(&app);
+    Ok(())
+}
+
 /// Saves new settings and applies whatever changed (hotkey, engine language/style, autostart).
 pub fn apply_settings(app: &AppHandle, new: Settings) -> Result<Settings, String> {
     let shared = app.state::<SharedState>();
@@ -214,6 +244,32 @@ pub fn list_history(shared: State<'_, SharedState>, limit: usize, offset: usize,
             let all = shared.store.list_history(usize::MAX, 0)?;
             Ok(all.into_iter().filter(|e| matches_filter(e, f)).skip(offset).take(limit).collect())
         }
+    }
+}
+
+/// Deletes chosen dictations. If the one the tray calls "last" is among them, the tray forgets it.
+#[tauri::command]
+pub fn delete_history(app: AppHandle, shared: State<'_, SharedState>, ids: Vec<String>) -> Result<usize, String> {
+    let n = shared.store.delete_history(&ids)?;
+    forget_last_if(&shared, |e| ids.contains(&e.id));
+    let _ = app.emit("history-removed", json!({ "ids": ids, "cleared": false }));
+    crate::tray::refresh(&app);
+    Ok(n)
+}
+
+#[tauri::command]
+pub fn clear_history(app: AppHandle, shared: State<'_, SharedState>) -> Result<usize, String> {
+    let n = shared.store.clear_history()?;
+    forget_last_if(&shared, |_| true);
+    let _ = app.emit("history-removed", json!({ "ids": [], "cleared": true }));
+    crate::tray::refresh(&app);
+    Ok(n)
+}
+
+fn forget_last_if(shared: &SharedState, gone: impl Fn(&HistoryEntry) -> bool) {
+    let mut last = shared.last.lock().unwrap();
+    if last.as_ref().is_some_and(|e| gone(e)) {
+        *last = None;
     }
 }
 

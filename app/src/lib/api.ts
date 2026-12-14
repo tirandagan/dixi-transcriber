@@ -49,6 +49,9 @@ const tauriApi: Api = {
   test_recording: () => invoke("test_recording"),
   set_paused: (paused) => invoke("set_paused", { paused }),
   open_main: (route) => invoke("open_main", { route }),
+  open_about: () => invoke("open_about"),
+  delete_history: (ids) => invoke("delete_history", { ids }),
+  clear_history: () => invoke("clear_history"),
   quit: () => invoke("quit"),
 
   // Rust names states in lower case ("recording"); the screens compare against "Recording".
@@ -56,6 +59,7 @@ const tauriApi: Api = {
   onAudioLevel: on("audio-level", (p: { rms: number }) => p.rms),
   onHistoryAdded: on("history-added", (p: { entry: import("./types").HistoryEntry }) => p.entry),
   onHistoryUpdated: on("history-updated", (p: { entry: import("./types").HistoryEntry }) => p.entry),
+  onHistoryRemoved: on("history-removed", (p: { ids: string[]; cleared: boolean }) => p),
   onPillNote: on("pill-note", (p: import("./types").PillNote) => p),
   onLearned: on("learned", (p: { result: import("./types").LearnResult }) => p.result),
   onModelProgress: on("model-progress", (p) => p),

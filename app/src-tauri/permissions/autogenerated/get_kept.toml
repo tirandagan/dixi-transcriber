@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-kept"
+description = "Enables the get_kept command without any pre-configured scope."
+commands.allow = ["get_kept"]
+
+[[permission]]
+identifier = "deny-get-kept"
+description = "Denies the get_kept command without any pre-configured scope."
+commands.deny = ["get_kept"]

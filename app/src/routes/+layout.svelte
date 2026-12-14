@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { api } from "$lib/api";
   import "$lib/tokens.css";
   import { page } from "$app/state";
   import { live, startStatus, chip } from "$lib/app.svelte";
@@ -10,10 +11,9 @@
     ["/words", "Words"],
     ["/rules", "Rules"],
     ["/settings", "Settings"],
-    ["/about", "About"],
   ] as const;
 
-  const bare = $derived(page.url.pathname.startsWith("/pill") || page.url.pathname.startsWith("/onboarding"));
+  const bare = $derived(page.url.pathname.startsWith("/pill") || page.url.pathname.startsWith("/onboarding") || page.url.pathname.startsWith("/about"));
   const c = $derived(chip(live.status, live.reason));
 
   $effect(() => {
@@ -35,6 +35,7 @@
       <p class="chip {c.tone}" role="status" aria-live="polite">
         <span class="dot {c.tone === 'ok' ? '' : c.tone}" aria-hidden="true"></span>{c.text}
       </p>
+      <button class="help" type="button" aria-label="About Dixi" title="About Dixi" onclick={() => api.open_about()}>?</button>
     </header>
     <main>{@render children()}</main>
   </div>
@@ -52,6 +53,25 @@
     gap: 28px;
     padding: 0 var(--gutter);
     border-bottom: 1px solid var(--line);
+  }
+  .help {
+    margin-left: 12px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 1px solid var(--line-strong);
+    background: transparent;
+    color: var(--muted);
+    font: 600 14px/1 var(--mono);
+    cursor: pointer;
+  }
+  .help:hover {
+    color: var(--hot);
+    border-color: var(--hot);
+  }
+  .help:focus-visible {
+    outline: 2px solid var(--ok);
+    outline-offset: 2px;
   }
   .brand {
     font: 700 19px/1 var(--display);

@@ -44,6 +44,19 @@
     }
   });
 
+  async function close(): Promise<void> {
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().close();
+    } catch {
+      history.length > 1 ? history.back() : window.location.assign("/");
+    }
+  }
+
+  function onKey(e: KeyboardEvent): void {
+    if (e.key === "Escape") close();
+  }
+
   async function open(url: string): Promise<void> {
     try {
       const { openUrl } = await import("@tauri-apps/plugin-opener");
@@ -99,8 +112,11 @@
 </script>
 
 <svelte:head><title>About · Dixi</title></svelte:head>
+<svelte:window onkeydown={onKey} />
 
 <div class="page">
+<div class="grip" data-tauri-drag-region aria-hidden="true"></div>
+<button class="close" type="button" aria-label="Close" onclick={close}>×</button>
 <div class="inner">
   <section class="hero">
     <p class="kicker">Push-to-talk dictation, all on this machine</p>
@@ -148,9 +164,40 @@
 
 <style>
   .page {
-    height: 100%;
+    position: relative;
+    height: 100vh;
     overflow-y: auto;
-    padding: 28px var(--gutter) 40px;
+    padding: 56px var(--gutter) 40px;
+    background: var(--board);
+  }
+  /* Borderless window: a strip at the top moves it, the X closes it. */
+  .grip {
+    position: fixed;
+    inset: 0 0 auto 0;
+    height: 40px;
+    z-index: 2;
+  }
+  .close {
+    position: fixed;
+    top: 14px;
+    right: 18px;
+    z-index: 3;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 1px solid var(--line-strong);
+    background: var(--panel);
+    color: var(--text);
+    font: 400 30px/1 var(--display);
+    cursor: pointer;
+  }
+  .close:hover {
+    color: var(--hot);
+    border-color: var(--hot);
+  }
+  .close:focus-visible {
+    outline: 2px solid var(--ok);
+    outline-offset: 2px;
   }
   .inner {
     display: grid;

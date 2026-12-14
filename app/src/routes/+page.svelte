@@ -12,6 +12,39 @@
   let entries = $state<HistoryEntry[]>([]);
   let loaded = $state(false);
   let selectedId = $state<string | null>(null);
+  // Picking rows to delete: a mode of its own, so an ordinary click still opens a dictation.
+  let selecting = $state(false);
+  let picked = $state(new Set<string>());
+  let confirm = $state<"none" | "delete" | "clear">("none");
+  let pickedCount = $derived(picked.size);
+
+  function togglePick(id: string): void {
+    const next = new Set(picked);
+    next.has(id) ? next.delete(id) : next.add(id);
+    picked = next;
+  }
+  function pickAllShown(): void {
+    picked = new Set(rows.map((e) => e.id));
+  }
+  function stopSelecting(): void {
+    selecting = false;
+    picked = new Set();
+    confirm = "none";
+  }
+  async function deletePicked(): Promise<void> {
+    const ids = [...picked];
+    if (!ids.length) return;
+    await api.delete_history(ids);
+    if (selectedId && ids.includes(selectedId)) selectedId = null;
+    stopSelecting();
+    await load();
+  }
+  async function clearAll(): Promise<void> {
+    await api.clear_history();
+    selectedId = null;
+    stopSelecting();
+    await load();
+  }
   let today = $state(false);
   let rawOnly = $state(false);
   let taughtOnly = $state(false);
@@ -71,6 +104,7 @@
         entries = entries.map((x) => (x.id === e.id ? e : x));
       }),
       api.onLearned(() => load()),
+      api.onHistoryRemoved(() => load()),
     ];
     return () => subs.forEach((p) => p.then((un) => un()));
   });
@@ -151,6 +185,26 @@
       </label>
     </div>
 
+    <div class="manage" role="group" aria-label="Manage history">
+      {#if confirm === "delete"}
+        <p class="ask">Delete {pickedCount} {pickedCount === 1 ? "dictation" : "dictations"}? This cannot be undone.</p>
+        <button class="btn btn-danger" onclick={deletePicked}>Delete</button>
+        <button class="btn btn-quiet" onclick={() => (confirm = "none")}>Cancel</button>
+      {:else if confirm === "clear"}
+        <p class="ask">Delete all {entries.length} dictations? This cannot be undone.</p>
+        <button class="btn btn-danger" onclick={clearAll}>Delete everything</button>
+        <button class="btn btn-quiet" onclick={() => (confirm = "none")}>Cancel</button>
+      {:else if selecting}
+        <p class="ask num">{pickedCount} selected</p>
+        <button class="btn btn-quiet" onclick={pickAllShown} disabled={rows.length === 0}>Select all shown</button>
+        <button class="btn btn-danger" onclick={() => (confirm = "delete")} disabled={pickedCount === 0}>Delete {pickedCount || ""}</button>
+        <button class="btn btn-quiet" onclick={stopSelecting}>Done</button>
+      {:else if entries.length > 0}
+        <button class="btn btn-quiet" onclick={() => (selecting = true)}>Select…</button>
+        <button class="btn btn-quiet" onclick={() => (confirm = "clear")}>Clear all…</button>
+      {/if}
+    </div>
+
     <div class="board">
       <div class="hd label" aria-hidden="true">
         <span>Time</span><span>Heard</span><span>Pasted</span><span class="r">Took</span><span>State</span>
@@ -181,9 +235,11 @@
                 class:learn={e.mode === "learn"}
                 data-id={e.id}
                 aria-current={e.id === selectedId ? "true" : undefined}
-                onclick={() => select(e)}
+                onclick={() => (selecting ? togglePick(e.id) : select(e))}
+                aria-pressed={selecting ? picked.has(e.id) : undefined}
                 onkeydown={(ev) => rowKey(ev, e)}
               >
+                {#if selecting}<span class="box" class:on={picked.has(e.id)} aria-hidden="true">{picked.has(e.id) ? "✓" : ""}</span>{/if}
                 <span class="t num">{hhmm(e.ts)}</span>
                 {#if e.mode === "learn"}
                   {@const [a, b] = learnPair(e)}
@@ -473,5 +529,41 @@
   }
   .foot {
     font-size: 10px;
+  }
+  .manage {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 36px;
+    padding: 4px 0 10px;
+  }
+  .manage .ask {
+    color: var(--muted);
+    font-size: 13px;
+    margin-right: auto;
+  }
+  .btn-danger {
+    background: var(--rec);
+    color: #1a0606;
+    border: 0;
+  }
+  .btn-danger:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .box {
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    margin-right: 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: 4px;
+    font: 600 11px/1 var(--mono);
+    color: var(--hot-ink);
+  }
+  .box.on {
+    background: var(--hot);
+    border-color: var(--hot);
   }
 </style>

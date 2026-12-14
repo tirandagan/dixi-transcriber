@@ -163,6 +163,10 @@ export interface Api {
   test_recording(): Promise<Outcome>;
   set_paused(paused: boolean): Promise<void>;
   open_main(route: string): Promise<void>;
+  open_about(): Promise<void>;
+  delete_history(ids: string[]): Promise<number>;
+  clear_history(): Promise<number>;
+  onHistoryRemoved(cb: (e: { ids: string[]; cleared: boolean }) => void): Promise<Unlisten>;
   quit(): Promise<void>;
 
   onDictationState(cb: (e: DictationStateEvent) => void): Promise<Unlisten>;

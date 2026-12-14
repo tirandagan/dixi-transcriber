@@ -140,6 +140,39 @@ impl Store {
         self.read_history().into_iter().find(|e| e.id == id)
     }
 
+    /// Removes the entries with these ids (rewrites the file; legacy lines get their id written
+    /// in). Returns how many were removed.
+    pub fn delete_history(&self, ids: &[String]) -> Result<usize, String> {
+        let all = self.read_history();
+        let kept: Vec<&HistoryEntry> = all.iter().filter(|e| !ids.contains(&e.id)).collect();
+        let removed = all.len() - kept.len();
+        if removed == 0 {
+            return Ok(0);
+        }
+        let mut out = String::new();
+        for e in kept {
+            out.push_str(&serde_json::to_string(e).map_err(|e| e.to_string())?);
+            out.push('\n');
+        }
+        self.write_history_file(&out)?;
+        Ok(removed)
+    }
+
+    /// Empties the history. The file stays, so the app's watchers keep working.
+    pub fn clear_history(&self) -> Result<usize, String> {
+        let n = self.read_history().len();
+        self.write_history_file("")?;
+        Ok(n)
+    }
+
+    /// Atomic replace of history.jsonl (temp file, then rename), so a crash never leaves half a file.
+    fn write_history_file(&self, text: &str) -> Result<(), String> {
+        fs::create_dir_all(&self.data_dir).map_err(|e| e.to_string())?;
+        let tmp = self.file("history.jsonl.tmp");
+        fs::write(&tmp, text).map_err(|e| format!("history.jsonl: {e}"))?;
+        fs::rename(&tmp, self.file("history.jsonl")).map_err(|e| format!("history.jsonl: {e}"))
+    }
+
     /// Mark one entry acknowledged (rewrites the file; legacy lines get their id written in).
     pub fn acknowledge(&self, id: &str) -> Result<(), String> {
         self.update_history(id, |v| v["acknowledged"] = serde_json::Value::Bool(true))
