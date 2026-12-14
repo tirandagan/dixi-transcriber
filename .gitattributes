@@ -1,0 +1,7 @@
+# Language stats on GitHub: count the app, not vendored or generated files.
+app/src-tauri/vendor/** linguist-vendored
+app/src-tauri/icons/** linguist-generated
+app/src-tauri/gen/** linguist-generated
+docs/** linguist-documentation
+.impeccable/** linguist-documentation
+*.md linguist-documentation
