@@ -23,7 +23,7 @@ It is written in Rust with Tauri and released under MIT.
 ## One minute, start to finish
 
 First run walks you through permissions, the model download and the hotkey; then you add your own
-words and teach it a correction from the Board. Narrated, with sound: unmute the player.
+words and teach it a correction from the Board. Narrated, with sound: press play.
 
 https://github.com/user-attachments/assets/267e9ede-6b8d-4169-b56a-f4fd38179c4a
 
