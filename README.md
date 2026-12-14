@@ -44,6 +44,27 @@ Accessibility and Microphone for Dixi. Runs on macOS with Apple silicon; Linux (
 Windows builds are on the releases page, and what changed in each version is in
 [CHANGELOG.md](./CHANGELOG.md). First install takes a few minutes, mostly the model download.
 
+### Which build do I download?
+
+Claude picks for you, and so does `scripts/install.sh` on Linux. By hand, from the releases page:
+
+| Your machine | Download |
+|---|---|
+| Mac with Apple silicon | `Dixi_<version>_aarch64.dmg` (always uses the GPU, through Metal) |
+| Windows, NVIDIA card with 6 GB or more | `Dixi_<version>_x64-cuda-setup.exe` |
+| Windows, another GPU (AMD, Intel, a smaller NVIDIA card) | `Dixi_<version>_x64-vulkan-setup.exe` |
+| Windows, no GPU | `Dixi_<version>_x64-setup.exe` |
+| Linux, NVIDIA card with 6 GB or more | `Dixi_<version>_amd64-cuda.AppImage` |
+| Linux, another GPU | `Dixi_<version>_amd64-vulkan.AppImage` |
+| Linux, no GPU | `Dixi_<version>_amd64.AppImage`, or the `.deb` |
+
+Not sure what you have? On Windows, open PowerShell and run `nvidia-smi` (it lists an NVIDIA card
+and its memory) and `Get-CimInstance Win32_VideoController | Select-Object Name` (it lists every
+display adapter; "Microsoft Basic Display Adapter" means no GPU driver). On Linux, `nvidia-smi` and
+`vulkaninfo --summary`. A GPU build that cannot use the GPU still works: it runs on the CPU and
+says why in About. On Linux, `scripts/install.sh --gpu cuda|vulkan|cpu` picks a build by hand and
+`--update` keeps it.
+
 Users of the earlier Hammerspoon version run `scripts/install.sh --migrate`; the dictionary,
 corrections, history and cleanup prompt carry over.
 
@@ -75,8 +96,11 @@ Settings: hotkey, dictation options, the two models and the permissions in one p
 | Platform | Needs | Notes |
 |---|---|---|
 | macOS | Apple silicon (M1 or later), 16 GB unified memory, macOS 13 or later | Speech and cleanup both run on the GPU through Metal. The timings in this README were measured on this setup. |
-| Windows 11 x64 | 16 GB RAM, and either an NVIDIA GPU with 6 GB or more VRAM for the CUDA build, or CPU only | On CPU alone, speech is still quick but cleanup takes a few seconds. You may prefer cleanup off; the raw transcript is pasted instead. |
-| Linux x86_64 | 16 GB RAM, an X11 session (Wayland is best effort), same GPU or CPU note as Windows | Wayland limits global hotkeys and synthetic paste. The text is always on the clipboard. |
+| Windows 11 x64 | 16 GB RAM | Pick the build for your GPU (rows below). |
+| Linux x86_64 | 16 GB RAM, an X11 session (Wayland is best effort) | Pick the build for your GPU (rows below). Wayland limits global hotkeys and synthetic paste. The text is always on the clipboard. |
+| Windows or Linux, NVIDIA GPU with 6 GB or more video memory | The **CUDA** build, and an NVIDIA driver from version 525 on | Both models run on the GPU. |
+| Windows or Linux, any other GPU (AMD, Intel, NVIDIA under 6 GB) | The **Vulkan** build, and a Vulkan driver (on Linux: `libvulkan1` and `mesa-vulkan-drivers`) | Both models run on the GPU. Integrated graphics help less than a separate card. |
+| Windows or Linux, no GPU | The **CPU** build | Speech is still quick but cleanup takes a few seconds. You may prefer cleanup off; the raw transcript is pasted instead. |
 
 Allow about 4 GB of free disk for the two models and the app. While Dixi runs, the models take
 about 3 GB of memory. On an 8 GB machine speech works, but cleanup is tight: the cleanup model
@@ -95,6 +119,7 @@ competes with everything else you have open, and turning it off is a reasonable 
 | **Your own cleanup rules** | Tray > *Rules*: edit the prompt (`~/voice-dictate/cleanup_prompt.md`) and run the 13 test cases against it. Tell it to write British English, keep every "um", or never make lists. |
 | **Toggle mode** | For long dictations: tray > *Tap to toggle*. Tap to start, tap to stop, Escape to cancel. |
 | **Settings** | Hotkey, cues, language (14, or auto-detect), clean or verbatim, paste or clipboard only, start at login. Stored in `~/voice-dictate/settings.toml`. |
+| **Runs on your GPU** | Metal on a Mac, CUDA or Vulkan on Windows and Linux, CPU when there is no GPU. About shows which one is in use and the device (for example "CUDA · NVIDIA GeForce RTX 4070"). A GPU build that cannot start the GPU falls back to the CPU and says why. Settings > GPU > Off forces the CPU in a GPU build. |
 | **Spoken punctuation** | "new paragraph", "period", "comma", and emails as "name at domain dot com". |
 
 Tray icon: 🎙 ready · 🔴 recording · ⏳ transcribing.
@@ -126,7 +151,10 @@ Ask Claude first; the skill has a doctor that finds the broken piece and names t
 | Every dictation pastes twice | The old version is still loaded. Ask Claude to migrate, or run `scripts/install.sh --migrate`. |
 | Text lands in the wrong window | It pastes where the keyboard focus is. Click the terminal first; the text is still on the clipboard. |
 | It keeps misspelling a name | Tray > *Correct last dictation…* once, or ask Claude to teach it. |
-| Windows or Linux on CPU: cleanup takes seconds | Expected without a GPU. Tray > untick *Clean up with AI*, or install the CUDA build if you have an NVIDIA card. |
+| Windows or Linux on CPU: cleanup takes seconds | Expected without a GPU. Tray > untick *Clean up with AI*, or install the CUDA or Vulkan build if you have a GPU (see "Which build do I download?"). |
+| GPU build, but About says CPU | The GPU could not be started, and About gives the reason. The usual ones are the next two rows. Also check that Settings > GPU is not Off. |
+| CUDA build: "driver too old" or "insufficient driver" | Update the NVIDIA driver to version 525 or later (`nvidia-smi` shows the version), then restart Dixi. Or install the Vulkan build instead. |
+| Vulkan build: "Vulkan not found" or no device | Install the GPU's Vulkan driver. On Linux: `sudo apt install libvulkan1 mesa-vulkan-drivers` (NVIDIA cards use the NVIDIA driver), and `vulkaninfo --summary` should list your GPU. On Windows, install the latest driver from the GPU maker. Or install the CPU build. |
 | Linux: hotkey or paste flaky | Wayland limits global hotkeys and synthetic keystrokes. Log in with an X11 session; the text is always on the clipboard. |
 
 Run the checks yourself:
@@ -149,7 +177,8 @@ Everything the app knows lives as plain files in `~/voice-dictate/`: `settings.t
 `cleanup_prompt.md`, `dictionary.txt`, `corrections.txt` (one `wrong -> right` per line),
 `history.jsonl` and the two models under `models/`. The companion Claude Code skill reads the same
 files to install, diagnose and repair. Releases are built by `.github/workflows/release.yml` on
-every `v*` tag: a DMG for Apple silicon, an AppImage for Linux, an installer for Windows.
+every `v*` tag: a DMG for Apple silicon, and for Linux (AppImage, plus a `.deb` of the CPU build)
+and Windows (installer) one CPU, one CUDA and one Vulkan build each.
 
 ## The models, and why they work well locally
 

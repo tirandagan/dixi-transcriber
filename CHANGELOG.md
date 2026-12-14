@@ -38,6 +38,15 @@ Keep my words
 - Removing a saved pair in Words takes effect at once, with Undo, and Words lists the edits you
   asked Dixi to keep as spoken.
 
+Runs on your GPU on Windows and Linux
+- Windows and Linux releases now come in three builds: CUDA for NVIDIA cards with 6 GB or more,
+  Vulkan for any other GPU, and CPU. Speech and cleanup both run on the GPU in the GPU builds.
+- The installer picks the build for your machine on Linux and keeps it when it updates;
+  `install.sh --gpu cuda|vulkan|cpu` chooses another. The README says which file to download by hand.
+- About shows where the models run, for example "CUDA · NVIDIA GeForce RTX 4070". A GPU build that
+  cannot start the GPU (a driver that is too old, no Vulkan driver) runs on the CPU and says why.
+- The doctor names the installed build and warns when a GPU build is running on the CPU.
+
 - Setup: the permission rows refresh the moment you come back from System Settings and say
   "then come back" while waiting; Input Monitoring is marked optional.
 

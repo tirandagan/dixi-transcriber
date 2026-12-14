@@ -1,8 +1,11 @@
 #!/bin/bash
 # dixi-transcriber doctor: reports the state of every piece of the Dixi app and changes nothing.
 # Exit 0 = everything works, 1 = something needs install.sh or a manual step, 2 = unsupported OS.
+#   doctor.sh          also loads the models once (dixi --selftest, 5-20 s) to see which backend runs
+#   doctor.sh --quick  skips that
 
 . "$(dirname "$0")/common.sh"
+QUICK=0; for a in "$@"; do case "$a" in --quick) QUICK=1 ;; esac; done
 
 problems=0; warnings=0
 ok()   { printf 'ok       %s\n' "$1"; }
@@ -27,7 +30,8 @@ case "$OS" in
     esac ;;
   windows)
     echo "PROBLEM  these scripts do not manage Windows. Install the app by hand from"
-    echo "         https://github.com/$REPO/releases/latest (Dixi_<version>_x64-setup.exe);"
+    echo "         https://github.com/$REPO/releases/latest: Dixi_<version>_x64-cuda-setup.exe (NVIDIA, 6 GB+),"
+    echo "         Dixi_<version>_x64-vulkan-setup.exe (another GPU) or Dixi_<version>_x64-setup.exe (no GPU);"
     echo "         it installs to %LOCALAPPDATA%\\Programs\\$APP_NAME and keeps data in %USERPROFILE%\\voice-dictate."
     exit 2 ;;
   *)
@@ -47,6 +51,46 @@ check_model() {  # label file expected_bytes
   if [ "$size" -eq "$3" ]; then ok "$1 model present ($(human_bytes "$size"))"
   elif [ "$size" -lt "$3" ]; then bad "$1 model incomplete ($(human_bytes "$size") of $(human_bytes "$3"))" "delete $f and download again (tray > Download models…, or install.sh)"
   else warn "$1 model is $(human_bytes "$size"), expected $(human_bytes "$3") (a different build?)" "fine if you replaced it on purpose; otherwise delete it and run install.sh"; fi
+}
+
+# Which build is installed, and which backend the app really uses (from --selftest's "backend").
+gpu_checks() {
+  local variant; variant=$(installed_variant)
+  case "$variant" in
+    metal) ok "build: macOS, runs on Metal" ;;
+    cuda|vulkan) ok "build: $variant (GPU)" ;;
+    cpu)
+      ok "build: CPU"
+      if [ "$OS" = linux ]; then
+        detect_gpu
+        [ "$GPU_VARIANT" != cpu ] && info "this machine has $GPU_REASON; the $GPU_VARIANT build would be faster: install.sh --update --gpu $GPU_VARIANT"
+      fi ;;
+    *) info "build variant unknown (installed before the installer kept track); install.sh --update --gpu cuda|vulkan|cpu records it" ;;
+  esac
+
+  if [ "$QUICK" = 1 ]; then info "backend not checked (--quick)"; return; fi
+  if [ "$(file_bytes "$DATA/models/$ASR_FILE")" != "$ASR_BYTES" ]; then info "backend checked once the models are present"; return; fi
+  local out err="${TMPDIR:-/tmp}/dixi-doctor.$$"
+  if [ -s "$DATA/warmup.wav" ] && app_supports --selftest; then out=$(limit 120 "$APP_BIN" --selftest "$DATA/warmup.wav" 2>"$err")
+  elif app_supports --clean; then out=$(limit 120 "$APP_BIN" --clean "testing one two three" 2>"$err")
+  else info "this build has no --selftest, so the backend cannot be read"; return; fi
+  local backend detail; backend=$(selftest_backend "$out"); detail=$(selftest_backend_detail "$out")
+  if [ -z "$backend" ]; then
+    if [ -n "$out" ]; then info "this build does not report its backend (it predates the GPU builds)"
+    else warn "the app's self-test failed: $(tail -1 "$err" 2>/dev/null | cut -c1-160)" "run scripts/test.sh; see $DATA/app.log"; fi
+    rm -f "$err"; return
+  fi
+  rm -f "$err"
+  local gpu_off=0
+  grep -qE '^gpu *= *"Off"' "$DATA/settings.toml" 2>/dev/null && gpu_off=1
+  case "$variant:$backend" in
+    metal:metal|cpu:cpu|cuda:cuda|vulkan:vulkan|unknown:*) ok "backend: $detail" ;;
+    cuda:cpu|vulkan:cpu)
+      if [ "$gpu_off" = 1 ]; then info "backend: CPU, because GPU is set to Off in Settings"
+      elif [ "$variant" = cuda ]; then warn "the CUDA build is running on the CPU: $detail" "update the NVIDIA driver (the CUDA build needs 525 or later; nvidia-smi shows it), or install the Vulkan build: install.sh --update --gpu vulkan"
+      else warn "the Vulkan build is running on the CPU: $detail" "install the Vulkan driver (sudo apt install libvulkan1 mesa-vulkan-drivers; vulkaninfo --summary should list the GPU), or install.sh --update --gpu cpu"; fi ;;
+    *) info "backend: $detail (build: $variant)" ;;
+  esac
 }
 
 app_checks() {
@@ -82,6 +126,7 @@ app_checks() {
 
   check_model "speech (Cohere Transcribe 2 Nano)" "$ASR_FILE" "$ASR_BYTES"
   check_model "cleanup (Qwen3 4B)" "$LLM_FILE" "$LLM_BYTES"
+  gpu_checks
 
   # permissions and autostart
   case "$OS" in
