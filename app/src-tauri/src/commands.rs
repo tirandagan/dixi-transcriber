@@ -79,10 +79,13 @@ pub fn show_about(app: &AppHandle) {
     }
     let built = tauri::WebviewWindowBuilder::new(app, "about", tauri::WebviewUrl::App("/about".into()))
         .title("About Dixi")
-        .inner_size(680.0, 760.0)
+        .inner_size(700.0, 780.0)
         .resizable(false)
         .decorations(false)
         .transparent(true)
+        // The page draws its own rounded frame and shadow; the system shadow would outline the
+        // rectangular window around it.
+        .shadow(false)
         .center()
         .build();
     match built {
