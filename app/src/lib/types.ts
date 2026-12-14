@@ -3,7 +3,8 @@
 
 export type Mode = "Hold" | "Toggle";
 export type Style = "Clean" | "Verbatim";
-export type ChangeSource = "Correction" | "Dictionary" | "Cleanup";
+/** Who made an edit: a correction pair, a dictionary spelling, the sound-alike pass, or the cleanup model. */
+export type ChangeSource = "Correction" | "Dictionary" | "SoundAlike" | "Cleanup";
 export type PermState = "Granted" | "Denied" | "Unknown" | "NotNeeded";
 export type ModelKind = "Asr" | "Llm";
 
@@ -25,7 +26,9 @@ export interface Settings {
   onboarded: boolean;
 }
 
-export interface Change { from: string; to: string; source: ChangeSource }
+/** `rule`: "wrong -> right" for a correction pair, the term for a dictionary or sound-alike edit;
+ *  absent for the model and on entries written before rules were traced. */
+export interface Change { from: string; to: string; source: ChangeSource; rule?: string | null }
 
 export interface Outcome {
   raw: string;
@@ -51,6 +54,12 @@ export interface HistoryEntry {
   corrected?: string | null;
   corrections?: string[] | null;
   terms?: string[] | null;
+  /** Learn entries that took a rule back: correction pairs removed ("wrong -> right"). */
+  removed?: string[] | null;
+  /** Learn entries: edits rejected from the Board, "heard -> written"; the cleanup keeps these words as spoken. */
+  kept?: string[] | null;
+  /** Learn entries: rejected edits forgotten again. */
+  unkept?: string[] | null;
   /** Microphone level (RMS, 0..1) sampled across the recording, about 48 values. Absent on older entries. */
   levels?: number[] | null;
 }
@@ -84,6 +93,7 @@ export interface Status {
 export interface EvalCase { input: string; output: string; ms: number; fallback: string | null }
 
 export interface DictationStateEvent { state: string; text?: string | null; detail?: string | null }
+export interface PillNote { text: string; tag?: string | null }
 export interface ModelProgress { kind: ModelKind; bytes: number; total: number }
 
 export type Unlisten = () => void;
@@ -97,6 +107,14 @@ export interface Api {
   acknowledge(id: string): Promise<void>;
   copy_text(id: string): Promise<void>;
   paste_again(): Promise<void>;
+  /** Re-pastes the last dictation as heard, corrections applied, no cleanup; returns the text. */
+  paste_as_spoken(): Promise<string>;
+  /** "That edit was wrong": removes the pair behind it, or keeps the words as spoken next time. */
+  reject_change(change: Change): Promise<HistoryEntry>;
+  remove_correction(wrong: string, right: string): Promise<HistoryEntry>;
+  restore_correction(wrong: string, right: string): Promise<HistoryEntry>;
+  get_kept(): Promise<[string, string][]>;
+  forget_kept(from: string, to: string): Promise<HistoryEntry>;
   teach(pasted: string, corrected: string): Promise<LearnResult>;
   reload_rules(): Promise<void>;
   get_dictionary(): Promise<string[]>;
@@ -118,6 +136,9 @@ export interface Api {
   onDictationState(cb: (e: DictationStateEvent) => void): Promise<Unlisten>;
   onAudioLevel(cb: (rms: number) => void): Promise<Unlisten>;
   onHistoryAdded(cb: (entry: HistoryEntry) => void): Promise<Unlisten>;
+  /** An existing line changed (pasted as spoken). */
+  onHistoryUpdated(cb: (entry: HistoryEntry) => void): Promise<Unlisten>;
+  onPillNote(cb: (note: PillNote) => void): Promise<Unlisten>;
   onLearned(cb: (result: LearnResult) => void): Promise<Unlisten>;
   onModelProgress(cb: (p: ModelProgress) => void): Promise<Unlisten>;
   onStatusChanged(cb: (s: Status) => void): Promise<Unlisten>;

@@ -839,5 +839,42 @@
     "source": "Correction"
    }
   ]
+ },
+ {
+  "id": "01JFMOCKKEEP0000000000085",
+  "ts": "2026-12-14T16:33:40",
+  "raw": "Sometimes I press it and it doesn't work, so I want to fix it once and for all.",
+  "text": "Sometimes I press it and it doesn't work, so I want to fix it once and all.",
+  "mode": "clean",
+  "fallback": null,
+  "asr_ms": 41,
+  "clean_ms": 312,
+  "acknowledged": false,
+  "changes": [
+   {
+    "from": "for",
+    "to": "",
+    "source": "Cleanup"
+   }
+  ]
+ },
+ {
+  "id": "01JFMOCKKEEP0000000000094",
+  "ts": "2026-12-14T16:35:02",
+  "raw": "Let's give a hand to Tyrone.",
+  "text": "Let's give a hand to Tiran Dagan.",
+  "mode": "clean",
+  "fallback": null,
+  "asr_ms": 28,
+  "clean_ms": 204,
+  "acknowledged": false,
+  "changes": [
+   {
+    "from": "Tyrone.",
+    "to": "Tiran Dagan.",
+    "source": "Correction",
+    "rule": "Tyrone the Gun -> Tiran Dagan"
+   }
+  ]
  }
 ]
