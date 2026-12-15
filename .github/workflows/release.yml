@@ -119,13 +119,14 @@ jobs:
         if: matrix.variant == 'cuda'
         uses: Jimver/cuda-toolkit@3d45d157f327c09c04b50ee6ccdea2d9d017ec76 # v0.2.35
         with:
-          # 12.9.1's Windows installer exited with an error on the runner (run 49341627568); 12.8.1
-          # installs. ggml-cuda includes <nvml.h>, hence the nvml development package on both.
-          cuda: "12.8.1"
-          # NVIDIA's network installer exits with an error on windows-latest (runs 49341627568 and
-          # 49355558456); the full installer works there.
-          method: ${{ runner.os == 'Windows' && 'local' || 'network' }}
-          sub-packages: ${{ runner.os == 'Windows' && '["nvcc", "nvvm", "crt", "cudart", "cublas", "cublas_dev", "thrust", "nvml_dev", "visual_studio_integration"]' || '["nvcc", "cudart-dev", "cccl", "nvml-dev"]' }}
+          # Windows: NVIDIA's 12.8.1 and 12.9.1 installers (network and full) exit with
+          # 0xE0E00019 on windows-latest and windows-2022 (runs 49341627568, 49355558456,
+          # 49382908247, 49553291248). 12.4.1 over the network on windows-2022 is the combination
+          # llama.cpp's own CI builds with. Linux keeps 12.8.1 (Blackwell, sm_120, needs 12.8).
+          # ggml-cuda includes <nvml.h>, hence the nvml development package.
+          cuda: ${{ runner.os == 'Windows' && '12.4.1' || '12.8.1' }}
+          method: network
+          sub-packages: ${{ runner.os == 'Windows' && '["nvcc", "cudart", "cublas", "cublas_dev", "thrust", "nvml_dev", "visual_studio_integration"]' || '["nvcc", "cudart-dev", "cccl", "nvml-dev"]' }}
           non-cuda-sub-packages: ${{ runner.os == 'Linux' && '["libcublas", "libcublas-dev"]' || '[]' }}
           use-github-cache: false
 
@@ -134,7 +135,9 @@ jobs:
         shell: bash
         run: |
           # Turing (GTX 16, RTX 20) and anything newer through PTX; native code for RTX 30, 40, 50.
+          # CUDA 12.4 (Windows) cannot target sm_120: RTX 50 runs there through the PTX.
           archs="75-virtual;86-real;89-real;120-real"
+          [ "$RUNNER_OS" = Windows ] && archs="75-virtual;86-real;89-real"
           {
             echo "CMAKE_CUDA_ARCHITECTURES=$archs"
             # transcribe-cpp-sys reads its CMake overrides from here. NO_VMM keeps libggml-cuda off
