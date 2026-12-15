@@ -88,10 +88,13 @@ jobs:
           - platform: ubuntu-22.04
             variant: vulkan
             args: "--features gpu-vulkan --bundles appimage"
-          - platform: windows-latest
+          # windows-2022: CUDA 12.8's Visual Studio integration supports VS 2022; windows-latest
+          # carries VS 2026 and NVIDIA's installer exits with an error there (runs 49341627568,
+          # 49355558456, 49382908247).
+          - platform: windows-2022
             variant: cuda
             args: "--features gpu-cuda --bundles nsis"
-          - platform: windows-latest
+          - platform: windows-2022
             variant: vulkan
             args: "--features gpu-vulkan --bundles nsis"
     runs-on: ${{ matrix.platform }}
@@ -132,22 +135,32 @@ jobs:
         run: |
           # Turing (GTX 16, RTX 20) and anything newer through PTX; native code for RTX 30, 40, 50.
           archs="75-virtual;86-real;89-real;120-real"
-          echo "CMAKE_CUDA_ARCHITECTURES=$archs" >> "$GITHUB_ENV"
-          # transcribe-cpp-sys reads its CMake overrides from here. NO_VMM keeps libggml-cuda off
-          # the driver library, as the gpu-cuda feature does for llama (see Cargo.toml).
-          echo "TRANSCRIBE_CMAKE_ARGS=-DGGML_CUDA_NO_VMM=ON -DCMAKE_CUDA_ARCHITECTURES=$archs -DCMAKE_POSITION_INDEPENDENT_CODE=ON" >> "$GITHUB_ENV"
-          if [ "$RUNNER_OS" = Linux ]; then
-            # CUDA objects linked into the shared transcribe library need PIC (run 49355558456:
-            # "relocation R_X86_64_PC32 cannot be used against symbol 'stderr'").
-            echo "CFLAGS=-fPIC" >> "$GITHUB_ENV"
-            echo "CXXFLAGS=-fPIC" >> "$GITHUB_ENV"
-            echo "CUDAFLAGS=-Xcompiler -fPIC" >> "$GITHUB_ENV"
-          fi
+          {
+            echo "CMAKE_CUDA_ARCHITECTURES=$archs"
+            # transcribe-cpp-sys reads its CMake overrides from here. NO_VMM keeps libggml-cuda off
+            # the driver library, as the gpu-cuda feature does for llama (see Cargo.toml).
+            echo "TRANSCRIBE_CMAKE_ARGS=-DGGML_CUDA_NO_VMM=ON -DCMAKE_CUDA_ARCHITECTURES=$archs -DCMAKE_POSITION_INDEPENDENT_CODE=ON"
+            if [ "$RUNNER_OS" = Linux ]; then
+              # CUDA objects linked into the shared transcribe library need PIC (run 49355558456:
+              # "relocation R_X86_64_PC32 cannot be used against symbol 'stderr'").
+              echo "CFLAGS=-fPIC"
+              echo "CXXFLAGS=-fPIC"
+              echo "CUDAFLAGS=-Xcompiler -fPIC"
+            fi
+          } >> "$GITHUB_ENV"
           nvcc --version
 
       - name: MSVC environment for the nested CMake builds (vulkan shaders, CUDA)
         if: runner.os == 'Windows' && matrix.variant != 'cpu'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+
+      - name: Ninja for the nested CMake builds
+        if: runner.os == 'Windows' && matrix.variant != 'cpu'
+        shell: bash
+        # With the Visual Studio generator, MSBuild runs ggml's vulkan-shaders-gen ExternalProject
+        # steps out of order (install before build: "Not a file: .../cmake_install.cmake", run
+        # 49382908247). Ninja runs them in order; the cmake crate honours CMAKE_GENERATOR.
+        run: echo "CMAKE_GENERATOR=Ninja" >> "$GITHUB_ENV"
 
       - name: Vulkan SDK
         if: matrix.variant == 'vulkan'
